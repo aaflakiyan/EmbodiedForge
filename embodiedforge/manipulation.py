@@ -99,7 +99,7 @@ class ContactEnv(G1Env):
         self.x=.37;self.ys=np.array([.18,-.18]);self.set_height(height)
         for side in SIDES:self.data.mocap_pos[self.mocap[side+"_target"]]=[2.5,2.5,.1]
         self.data.mocap_pos[self.model.body("science_goal").mocapid[0]]=[2.5,2.5,.1]
-        for n in self.free:self.spawn(n,[2.,2.,.12])
+        for j,n in enumerate(self.free):self.spawn(n,[1.8+.22*j,2.,.12])
         for i,n in self.objects.items():
             if n=="tray":self.spawn(n,[.40+dx,dy,height+.020])
             elif task.startswith("pick") or task=="dual_pick":self.spawn(n,[.40+dx,(.16 if i==0 else -.16)+dy,height+.027])
