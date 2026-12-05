@@ -33,7 +33,7 @@ jobs:
       - name: Laboratory worker smoke test (all three learned methods)
         run: python -m embodiedforge.lab --out runs/lab-ci --methods bc act diffusion --demos 1 --epochs 1 --steps 2 --trials 1 --test-heights .80 --evaluate
       - name: GUI smoke test under virtual display
-        run: timeout 90s xvfb-run -a env MUJOCO_GL=glfw python -m embodiedforge.dashboard --smoke
+        run: timeout 90s xvfb-run -a -s '-screen 0 1600x1000x24' env MUJOCO_GL=glfw python -m embodiedforge.dashboard --smoke --quality 960
       - uses: actions/upload-artifact@v4
         if: always()
         with:

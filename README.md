@@ -39,9 +39,17 @@ After installation, launch the complete desktop dashboard:
 python -m embodiedforge.dashboard
 ```
 
+Two resizable windows open side by side: **Live MuJoCo simulation** and **Experiment control**. They share one simulator state; closing the simulation window hides it, and Show simulation restores it. Arrange windows places both back on the primary display. Drag left to orbit, right to pan, and use the wheel to zoom; perspective/front/side/overhead presets are available. Run/Pause/Step/Reset and live status stay visible across the Control, Sensors, Training, Results and Logs tabs. Camera and proprioception readings are in Sensors; training presets are in Training. The simulation renders at the viewport size up to the selected quality cap (default 1440); camera observation resolution remains 192 × 192.
+
+For a high-DPI display or slower computer:
+
+```powershell
+python -m embodiedforge.dashboard --ui-scale 1.25 --quality 960
+```
+
 No training needed for classical control. Windows Python from python.org includes Tkinter; on Linux install Tk support for your Python distribution. Use a desktop OpenGL backend (unset MUJOCO_GL if you set osmesa earlier).
 
-- **Simulation:** live MuJoCo overview, actual RGB and depth images, controller selection, table height and target position sliders, apply geometry, pause/run/single-step, matched-seed reset, camera angle, playback rate, and live q/dq/action and tracking-error plots. Geometry sliders take effect when Apply geometry is clicked; this pauses the simulation so intersections can be inspected. Reset returns to seeded target positions.
+- **Simulation:** separate live MuJoCo viewport, actual RGB and depth images in Sensors, controller selection, table height and target position sliders, apply geometry, pause/run/single-step, matched-seed reset, camera angle, playback rate, and live q/dq/action and tracking-error plots. Geometry sliders take effect when Apply geometry is clicked; this pauses the simulation so intersections can be inspected. Reset returns to seeded target positions.
 - **Training:** choose MLP behaviour cloning, compact ACT-style CVAE, or compact conditional DDPM diffusion policy. All selected models train on the same classical-expert dataset. Configure demonstrations, epochs, learning rate, batch size, seed, episode horizon, train/test heights and evaluation trials. Successful-only filtering is optional. Incomplete demonstrations are clearly reported. A separate worker process streams progress, training losses and checkpoints back to the GUI.
 - **Results:** evaluate loaded policies without retraining or evaluate after training. Classical and hybrid (when its selected base is available) are included using identical observations, action limits and paired test seeds. Results show actual success, mean maximum hand error and contact counts.
 - **Logs:** worker command, progress, warnings and failure details. Stop job terminates the local worker. Completed checkpoints load automatically. Load model supports earlier ACT checkpoints too.
@@ -88,6 +96,6 @@ Output: runs/g1/trials.csv, summary.json, expert_trials.json, expert_data.npz, a
 
 ## Validation and limitations
 
-Earlier G1 physics and integration smoke tests passed in GitHub Actions, but the short 12-step smoke rollouts did not achieve success. The new dashboard and expanded learning methods require their own validation. GitHub Actions installs pinned MuJoCo, retrieves assets, checks camera geometry and runs a tiny integration benchmark. Smoke-test success rates are not research results. The initial local authoring environment could not resolve PyPI or GitHub download hosts. Do not interpret unrun code, smoke-test results or the earlier planar-arm experiment as evidence of humanoid generalisation.
+Earlier G1 physics and integration smoke tests passed in GitHub Actions, but the short 12-step smoke rollouts did not achieve success. The initial dashboard and expanded learning methods passed the Linux virtual-display and worker smoke tests. The new two-window UI has a separate smoke test; desktop behaviour on Windows and macOS still needs confirmation. GitHub Actions installs pinned MuJoCo, retrieves assets, checks camera geometry and runs a tiny integration benchmark. Smoke-test success rates are not research results. The initial local authoring environment could not resolve PyPI or GitHub download hosts. Do not interpret unrun code, smoke-test results or the earlier planar-arm experiment as evidence of humanoid generalisation.
 
 Next: establish successful expert rollouts, refine contact metrics, run multi-seed learning curves, add realistic objects and hands, then introduce contact-aware adaptive control and predictive reasoning.
