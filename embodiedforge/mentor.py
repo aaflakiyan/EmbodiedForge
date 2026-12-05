@@ -137,6 +137,7 @@ class Mentor:
                             next_states=np.asarray(self.nn,np.float32).reshape(-1,59),
                             sources=np.asarray(self.sources,dtype=str),metadata=json.dumps(row))
         row["data"]=filename;row["trace"]=self.trace
+        row["human_steps"]=sum(s=="human" for s in self.sources)
         if group=="practice":
             self.practice.append(row)
             self.episodes.append(dict(s=np.asarray(self.ss,np.float32).reshape(-1,59),a=np.asarray(self.aa,np.float32).reshape(-1,14),
@@ -149,7 +150,7 @@ class Mentor:
             self.begin_practice()
         elif sum(r["success"] for r in self.practice)>=2 and len(self.practice)>=3:
             self.start_fit()
-        else:self.request_help(row["diagnosis"])
+        else:self.request_help(next((r["diagnosis"] for r in reversed(self.practice) if not r["success"]),row["diagnosis"]))
     def start_fit(self):
         self.stage="learning";self.message="Training world/action heads on recorded transitions (no robot movement)"
         self.future=self.pool.submit(fit,list(self.episodes),self.epochs,self.cycle);self.save()
@@ -157,12 +158,12 @@ class Mentor:
         self.stage="help";self.message=d["hint"];self.help_request=d;self.save()
     def next_evaluation(self):
         n=sum(r.get("cycle")==self.cycle for r in self.evaluation)
-        if n<self.trials*3:
-            methods=("pose","predictive","hybrid")
-            self.begin(10000+self.cycle*100+n//3,0,methods[n%3],"evaluate")
+        if n<self.trials*4:
+            methods=("pose","predictive","learned","hybrid")
+            self.begin(10000+self.cycle*100+n//4,0,methods[n%4],"evaluate")
         else:
             rows=[r for r in self.evaluation if r["cycle"]==self.cycle]
-            counts={m:sum(r["success"] for r in rows if r["method"]==m) for m in ("pose","predictive","hybrid")}
+            counts={m:sum(r["success"] for r in rows if r["method"]==m) for m in ("pose","predictive","learned","hybrid")}
             self.verification=dict(cycle=self.cycle,counts=counts,trials=self.trials,
                 qualified=bool(counts["hybrid"]==self.trials and counts["hybrid"]>=max(counts["pose"],counts["predictive"])))
             if self.verification["qualified"]:
@@ -188,7 +189,7 @@ class Mentor:
             scores=info["scores"]))
     def advance(self):
         if self.stage=="learning":self.poll_fit();return
-        if self.stage not in ("practice","evaluate","human"):return
+        if self.stage not in ("practice","evaluate","human","assist_replay"):return
         if self.stage=="human":
             if self.jog_steps<=0:return
             o=with_targets(self.obs,self.manual_target)
@@ -202,6 +203,9 @@ class Mentor:
         else:
             a,info=action(self.env,self.obs,self.method,self.model)
             self.record_step(a,info,self.method)
+        if self.stage=="assist_replay" and not self.env.failure and not self.env.done and self.env.phase==self.assist_phase:
+            self.stage="human";self.manual_target=self.obs["tips"].copy();self.jog_steps=0
+            self.message="Reached requested phase. Correct the motion using teleoperation, then resume.";self.save();return
         if self.env.done or self.env.failure or self.env.step_count>=self.steps:
             reason="verified task outcome" if self.env.done else self.env.failure or "step budget exhausted"
             if self.stage=="evaluate":
@@ -217,22 +221,31 @@ class Mentor:
         if self.stage=="help":
             # Preserve failed data; new training seed, never use evaluation seed as training.
             self.assistance.append(self.help_request);self.cycle+=1
-            self.begin(self.train_seed,3,"human","human");self.train_seed+=1
+            self.assist_phase=self.help_request.get("phase","")
+            self.begin(self.train_seed,3,"pose","assist_replay");self.train_seed+=1
+            if self.assist_phase not in ("clearance","approach","engage","lift","carry","lower","release","press","pull") or self.env.phase==self.assist_phase:self.stage="human"
         elif self.env.failure:raise ValueError("Reset through a help request after physical failure")
         else:self.stage="human"
         self.manual_target=self.obs["tips"].copy();self.jog_steps=0
-        self.message="Human correction: jog selected hand; automatic task grip schedule remains active"
+        self.message="Replaying a fresh practice episode to the requested phase" if self.stage=="assist_replay" else "Human correction: jog selected hand; automatic task grip schedule remains active"
         self.save()
     def jog(self,arm,axis,cm):
         if self.stage!="human":raise ValueError("Take human control first")
         t=self.manual_target.copy();t[arm,axis]+=float(cm)/100
         if not np.isfinite(t).all() or np.any(np.abs(t-self.obs["tips"])>.12):raise ValueError("Target too far from current hands")
+        if not .10<=t[arm,0]<=.70 or abs(t[arm,1])>.45 or not self.env.height+.025<=t[arm,2]<=1.40:raise ValueError("Jog outside bounded workspace")
         self.manual_target=t;self.jog_steps=10
     def resume_practice(self):
         if self.stage!="human":raise ValueError("Not in human correction")
-        self.stage="practice";self.method="pose";self.jog_steps=0;self.message="Resume the same episode with pose-aware control"
+        self.stage="practice";self.method="pose";self.jog_steps=0;self.env.manual_grip=None;self.obs=self.env.observe();self.message="Resume the same episode with pose-aware control"
+    def grip(self,arm,enabled):
+        if self.stage!="human":raise ValueError("Take human control first")
+        if self.env.manual_grip is None:self.env.manual_grip=self.obs["grip"].copy()
+        self.env.manual_grip[arm]=float(enabled);self.obs=self.env.observe()
+        self.jog_steps=1
     def retry(self):
         if self.stage!="help":raise ValueError("No pending help request")
+        if len(self.practice)>=30:raise ValueError("Practice budget exhausted; start a new session")
         self.assistance.append(self.help_request);self.attempts=min(30,len(self.practice)+2)
         self.cycle+=1;self.begin_practice();self.save()
     def save(self):

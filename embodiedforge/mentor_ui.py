@@ -1,0 +1,179 @@
+"""One-screen autonomous robot teacher. Native MuJoCo + live sensor guidance."""
+import argparse,json,time
+from datetime import datetime
+from pathlib import Path
+import tkinter as tk
+from tkinter import ttk,messagebox
+import numpy as np
+import webbrowser
+from .mentor import Mentor,MentorEnv,TASKS,ALIASES
+from .native import NativeViewport,place_native_windows
+from .guidance import GuidanceMonitor
+from .desktop import style_ui,ScrollPage
+from .workstation import enable_dpi,layout
+
+class Studio:
+    def __init__(self,root,smoke=False):
+        self.root=root;style_ui(root,1.);root.title("EmbodiedForge | Autonomous teacher")
+        self.rect,panel=layout(root.winfo_screenwidth(),root.winfo_screenheight())
+        root.geometry("%dx%d+%d+%d"%panel);root.minsize(460,450)
+        self.env=MentorEnv();self.obs=self.env.reset_task("button",.8,0)
+        self.native=NativeViewport(self.env);self.monitor=GuidanceMonitor(root,self.env,self.camera)
+        self.session=None;self.running=False;self.closed=False
+        self.instruction=tk.StringVar(value="press the button");self.status=tk.StringVar(value="Ready")
+        self.detail=tk.StringVar(value="Choose a physical task and press Teach yourself.")
+        self.count=tk.StringVar(value="");self.arm=tk.StringVar(value="left")
+        self.height=tk.DoubleVar(value=80);self.attempts=tk.StringVar(value="5")
+        self.steps=tk.StringVar(value="300");self.epochs=tk.StringVar(value="12");self.trials=tk.StringVar(value="2")
+        self.last_summary=None;self._build()
+        root.protocol("WM_DELETE_WINDOW",self.close)
+        if not smoke:root.after(500,self.arrange)
+        root.after(30,self.tick)
+    def _build(self):
+        head=ttk.Frame(self.root,padding=10);head.pack(fill="x")
+        ttk.Label(head,text="EmbodiedForge",style="Title.TLabel").pack(anchor="w")
+        ttk.Label(head,text="AUTONOMOUS TEACHER  /  Task → Practice → Learn → Verify",wraplength=480,style="Muted.TLabel").pack(anchor="w")
+        row=ttk.Frame(head);row.pack(fill="x",pady=4)
+        for title,fn in (("RGB-D",self.show_camera),("Arrange",self.arrange),("MuJoCo",self.open_native),("Help",self.help)):
+            ttk.Button(row,text=title,command=fn).pack(side="left",expand=True,fill="x",padx=2)
+        page=ScrollPage(self.root);page.pack(fill="both",expand=True,padx=8,pady=4);p=page.body
+        ttk.Label(p,text="1. Tell the robot what to do",style="Section.TLabel").pack(anchor="w")
+        ttk.Entry(p,textvariable=self.instruction).pack(fill="x",pady=5)
+        combo=ttk.Combobox(p,values=[TASKS[k] for k in TASKS],state="readonly")
+        combo.set("Choose a supported example");combo.pack(fill="x")
+        combo.bind("<<ComboboxSelected>>",lambda _:self.instruction.set(combo.get()))
+        ttk.Label(p,text="Supported task language only. No external API or model download is required.",wraplength=440).pack(anchor="w")
+        params=ttk.LabelFrame(p,text="Experiment budget (change before starting)");params.pack(fill="x",pady=6)
+        for title,var in (("Practice attempts",self.attempts),("Steps per episode",self.steps),("Training epochs",self.epochs),("Held-out trials per method",self.trials),("Table cm",self.height)):
+            row=ttk.Frame(params);row.pack(fill="x");ttk.Label(row,text=title).pack(side="left");ttk.Entry(row,textvariable=var,width=8).pack(side="right")
+        ttk.Button(p,text="Teach yourself",style="Accent.TButton",command=self.start).pack(fill="x",pady=5)
+        row=ttk.Frame(p);row.pack(fill="x")
+        for title,fn in (("Pause",self.pause),("Continue",self.resume),("Step",self.step),("New session",self.new)):
+            ttk.Button(row,text=title,command=fn).pack(side="left",expand=True,fill="x",padx=2)
+        ttk.Separator(p).pack(fill="x",pady=8)
+        ttk.Label(p,text="2. Watch the reasoning and progress",style="Section.TLabel").pack(anchor="w")
+        ttk.Label(p,textvariable=self.status,style="Metric.TLabel",wraplength=440).pack(anchor="w",pady=3)
+        ttk.Label(p,textvariable=self.count,wraplength=440).pack(anchor="w")
+        ttk.Label(p,textvariable=self.detail,wraplength=440,justify="left").pack(anchor="w",pady=5)
+        self.log=tk.Text(p,height=9,width=36,wrap="word",bg="#172637",fg="#e2e8f0");self.log.pack(fill="x")
+        ttk.Label(p,text="3. Human help, only when needed",style="Section.TLabel").pack(anchor="w",pady=(8,0))
+        ttk.Button(p,text="Teach the difficult phase",command=self.take_human,style="Accent.TButton").pack(fill="x",pady=3)
+        ttk.Button(p,text="Try two more autonomous episodes",command=self.retry).pack(fill="x")
+        row=ttk.Frame(p);row.pack(fill="x")
+        for side in ("left","right"):ttk.Radiobutton(row,text=side.title(),variable=self.arm,value=side).pack(side="left",padx=6)
+        for axis,title in enumerate(("X forward","Y lateral","Z up")):
+            row=ttk.Frame(p);row.pack(fill="x",pady=2)
+            for sign in (-1,1):ttk.Button(row,text=title+(" −1 cm" if sign<0 else " +1 cm"),command=lambda a=axis,s=sign:self.jog(a,s)).pack(side="left",fill="x",expand=True)
+        row=ttk.Frame(p);row.pack(fill="x")
+        ttk.Button(row,text="Grip on",command=lambda:self.grip(True)).pack(side="left",expand=True,fill="x")
+        ttk.Button(row,text="Grip off",command=lambda:self.grip(False)).pack(side="left",expand=True,fill="x")
+        ttk.Button(p,text="Return control and learn from correction",command=self.return_control).pack(fill="x",pady=5)
+        ttk.Label(p,text="4. Inspect final evidence",style="Section.TLabel").pack(anchor="w",pady=(6,0))
+        ttk.Button(p,text="Open session report",command=self.open_report).pack(fill="x")
+        ttk.Label(p,text="Fixed-pelvis G1, simulated adhesion tools and privileged object geometry. Structured learned predictor, not a pretrained foundation WAM.",wraplength=440,style="Muted.TLabel").pack(anchor="w",pady=8)
+    def help(self):
+        messagebox.showinfo("Quick start","Choose a task and Teach yourself. The robot practises with alternative controller profiles, records real transitions, trains a small world/action model and compares held-out performance. If it asks for help, Teach the difficult phase replays a fresh practice episode to that phase. Jog the selected hand or operate its gripper, then Return control. Training excludes failed action demonstrations but uses their dynamics transitions. RGB-D opens real camera views. Inspect the report for measured outcomes.",parent=self.root)
+    def arrange(self):
+        self.rect,panel=layout(self.root.winfo_screenwidth(),self.root.winfo_screenheight());self.root.geometry("%dx%d+%d+%d"%panel)
+        try:place_native_windows(self.rect)
+        except Exception:pass
+    def open_native(self):self.native.show();self.root.after(300,self.arrange)
+    def show_camera(self):self.monitor.show();self.root.update_idletasks();self.camera()
+    def camera(self):
+        if self.monitor.window.winfo_viewable():
+            with self.native.guard():
+                self.monitor.update(self.obs,manual=self.session.manual_target if self.session and self.session.stage=="human" else None)
+    def start(self):
+        if self.session is not None:
+            messagebox.showinfo("Session","Use New session first.");return
+        try:
+            from .mentor import compile_task
+            compile_task(self.instruction.get())
+            stamp=datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+            self.session=Mentor(self.env,Path("runs/mentor")/stamp,int(self.attempts.get()),int(self.steps.get()),int(self.epochs.get()),int(self.trials.get()))
+            with self.native.guard():self.session.start(self.instruction.get(),self.height.get()/100)
+            self.running=True;self.refresh()
+        except Exception as exc:
+            if self.session:self.session.close();self.session=None
+            messagebox.showerror("Task",str(exc))
+    def pause(self):self.running=False
+    def resume(self):
+        if self.session and self.session.stage not in ("help","complete","human"):self.running=True
+    def step(self):
+        self.running=False
+        if self.session:
+            with self.native.guard():self.session.advance()
+            self.refresh()
+    def new(self):
+        if self.session and self.session.stage=="learning":
+            messagebox.showinfo("Learning","Wait for the current bounded training job to finish before starting a new session.");return
+        if self.session:
+            self.running=False;self.session.close();self.session=None
+        self.last_summary=None;self.status.set("Ready");self.detail.set("Choose a task.");self.count.set("");self.log.delete("1.0","end")
+    def call(self,fn,*args):
+        if self.session is None:return
+        try:
+            with self.native.guard():getattr(self.session,fn)(*args)
+            self.running=True;self.refresh()
+        except Exception as e:messagebox.showerror("Control",str(e))
+    def take_human(self):self.call("take_human")
+    def retry(self):self.call("retry")
+    def jog(self,axis,sign):self.call("jog",0 if self.arm.get()=="left" else 1,axis,sign)
+    def grip(self,enabled):self.call("grip",0 if self.arm.get()=="left" else 1,enabled)
+    def return_control(self):self.call("resume_practice")
+    def refresh(self):
+        m=self.session
+        if not m:return
+        self.obs=m.obs;self.status.set(m.stage.upper()+" | "+self.env.phase.upper())
+        self.count.set(f"Practice: {sum(r['success'] for r in m.practice)}/{len(m.practice)} verified | Evaluation: {len(m.evaluation)} trials | step {self.env.step_count}")
+        text=m.message
+        if m.stage=="help":
+            d=m.help_request;text+="\nFailed phase: "+d["phase"]+" | "+d["reason"]
+        if m.model:
+            v=m.model.validation;text+=f"\nWorld prediction: {1000*v['tip_mae_m']:.2f} mm MAE vs {1000*v['persistence_tip_mae_m']:.2f} mm persistence"
+        if m.stage=="complete":text+="\n"+str(m.verification["counts"])
+        self.detail.set(text)
+        key=(m.stage,m.message,len(m.practice),len(m.evaluation))
+        if key!=self.last_summary:
+            self.log.insert("end",m.stage.upper()+" — "+m.message+"\n");self.log.see("end");self.last_summary=key
+        self.camera()
+    def open_report(self):
+        if self.session:
+            from .mentor_report import write
+            p=write(self.session.out);webbrowser.open(p.resolve().as_uri())
+    def tick(self):
+        if self.closed:return
+        t=time.monotonic()
+        try:
+            if self.session and (self.running or self.session.stage=="learning"):
+                with self.native.guard():self.session.advance()
+                self.refresh()
+                if self.session.stage in ("help","complete"):self.running=False
+            self.native.draw()
+        except Exception as e:
+            self.running=False;self.detail.set(str(e))
+        self.root.after(max(10,int(50-1000*(time.monotonic()-t))),self.tick)
+    def close(self):
+        self.closed=True;self.running=False
+        if self.session:self.session.close()
+        self.native.close();self.monitor.close();self.env.close();self.root.destroy()
+def main():
+    p=argparse.ArgumentParser();p.add_argument("--smoke",action="store_true");a=p.parse_args()
+    enable_dpi();r=tk.Tk();app=Studio(r,a.smoke);errors=[]
+    if a.smoke:
+        def check():
+            try:
+                app.attempts.set("3");app.steps.set("3");app.epochs.set("1");app.trials.set("1")
+                app.start();app.pause();app.step();assert app.session.env.step_count==1
+                app.take_human();assert app.session.stage=="human"
+                app.jog(2,1);app.pause();app.step()
+                app.return_control();assert app.session.stage=="practice"
+                app.pause();app.show_camera();r.update_idletasks();app.camera()
+                assert app.monitor.last is not None
+                print("Autonomous teacher GUI, teleop takeover and camera smoke passed",flush=True)
+            except Exception as e:errors.append(e)
+            finally:app.close()
+        r.after(500,check)
+    r.mainloop()
+    if errors:raise errors[0]
+if __name__=="__main__":main()

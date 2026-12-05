@@ -54,7 +54,7 @@ class Lab:
         for t,fn in (("Run",self.run),("Pause",self.pause),("Step",self.step),("Reset",self.reset)):
             ttk.Button(row,text=t,command=fn).pack(side="left",expand=True,fill="x",padx=2)
         row=ttk.Frame(p);row.pack(fill="x")
-        for t,fn in (("RGB-D",self.show_camera),("Arrange",self.arrange),("Help",self.help),("MuJoCo",self.open_native),("Adaptation",self.open_adaptation)):
+        for t,fn in (("RGB-D",self.show_camera),("Arrange",self.arrange),("Help",self.help),("MuJoCo",self.open_native),("Adaptation",self.open_adaptation),("Teach",self.open_teacher)):
             ttk.Button(row,text=t,command=fn).pack(side="left",expand=True,fill="x")
         tabs=ttk.Notebook(self.root);tabs.pack(fill="both",expand=True,padx=8,pady=5)
         pages={n:ScrollPage(tabs) for n in ("Tasks","Train / compare","Results")}
@@ -95,6 +95,9 @@ class Lab:
         self.results=tk.Text(p,width=35,height=22,wrap="word");self.results.pack(fill="x")
         ttk.Button(p,text="Open saved results",command=self.open_results).pack(anchor="w")
 
+    def open_teacher(self):
+        self.paused=True
+        subprocess.Popen([sys.executable,'-m','embodiedforge.mentor_ui'])
     def open_adaptation(self):
         self.paused=True
         subprocess.Popen([sys.executable,'-m','embodiedforge.force_lab'])

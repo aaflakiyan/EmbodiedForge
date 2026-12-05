@@ -1,5 +1,8 @@
 # EmbodiedForge
 
+**Start here: [Autonomous teacher](docs/MENTOR.md)** — `python -m embodiedforge.mentor_ui`.
+
+
 **Research experiment:** [Online physical adaptation](docs/FORCE_ADAPTATION.md) · `python -m embodiedforge.force_lab`
 
 
