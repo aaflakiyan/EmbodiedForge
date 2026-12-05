@@ -62,7 +62,7 @@ class Learner:
             n=Net();n.load_state_dict(weights);nets.append(n.eval())
         return cls(nets,d["validation"])
 
-def fit(episodes,epochs=12,seed=0):
+def fit(episodes,epochs=12,seed=0,progress=None):
     # Whole episodes, not random adjacent frames, are held out.
     episodes=[e for e in episodes if len(e["a"])]
     successes=[i for i,e in enumerate(episodes) if e["success"]]
@@ -89,6 +89,7 @@ def fit(episodes,epochs=12,seed=0):
                 opt.zero_grad();loss.backward();torch.nn.utils.clip_grad_norm_(n.parameters(),1.);opt.step()
                 total+=float(loss.detach())*len(idx)
             losses.append(total/len(x))
+            if progress:progress(j*epochs+epoch+1,2*epochs,losses[-1])
         nets.append(n.eval())
     h=episodes[held];pred=[]
     with torch.no_grad():

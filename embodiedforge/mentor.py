@@ -98,7 +98,7 @@ def action(env,o,method,model=None):
     return c[i][1],dict(selected=c[i][0],scores=records,blocked=False)
 
 class Mentor:
-    def __init__(self,env,out,attempts=5,steps=300,epochs=12,trials=2):
+    def __init__(self,env,out,attempts=5,steps=300,epochs=12,trials=2,library=None):
         if not 3<=attempts<=30 or not 1<=steps<=1000 or not 1<=epochs<=100 or not 1<=trials<=20:raise ValueError("Invalid experiment budget")
         self.env=env;self.out=Path(out);self.out.mkdir(parents=True,exist_ok=False)
         self.attempts=attempts;self.steps=steps;self.epochs=epochs;self.trials=trials
@@ -106,10 +106,28 @@ class Mentor:
         self.practice=[];self.evaluation=[];self.episodes=[];self.assistance=[];self.info={};self.obs=None
         self.pool=ThreadPoolExecutor(max_workers=1);self.future=None;self.cycle=0
         self.train_seed=0;self.height=.8;self.manual_target=None;self.jog_steps=0
-        self.auto_retry_remaining=1
+        self.auto_retry_remaining=1;self.library=Path(library) if library else None
+        self.eval_seed_base=10000;self.reused=None;self.fit_progress=None
     def start(self,text,height=.8):
         if self.stage!="idle":raise ValueError("Start a new session for another task")
         self.contract=compile_task(text);self.height=float(height);self.task=self.contract["task"]
+        if self.library:
+            folder=self.library/self.task
+            manifest=folder/"manifest.json"
+            if manifest.is_file():
+                try:
+                    meta=json.loads(manifest.read_text(encoding="utf-8"))
+                    if meta["protocol"]!=PROTOCOL or meta["task"]!=self.task:raise ValueError("Incompatible skill manifest")
+                    if not meta["verification"]["qualified"]:raise ValueError("Unqualified skill")
+                    self.train_seed=int(meta["next_train_seed"]);self.eval_seed_base=int(meta["next_eval_seed"])
+                    if not 0<=self.train_seed<9900 or self.eval_seed_base<10000:raise ValueError("Invalid skill seed allocation")
+                    self.model=Learner.load(folder/"model.pt")
+                    # Previous calibration may not apply to the new scene; recalibrate before learned ranking.
+                    self.model.validation["rank_enabled"]=False
+                    self.reused=dict(source=meta["source"],prior_verification=meta["verification"])
+                except Exception as exc:
+                    self.model=None;self.train_seed=0;self.eval_seed_base=10000
+                    self.reused=dict(error=str(exc))
         self.begin_practice()
         self.capability=capabilities(self.env,self.obs);self.save()
     def begin(self,seed,profile,method,stage):
@@ -154,14 +172,15 @@ class Mentor:
         else:self.request_help(next((r["diagnosis"] for r in reversed(self.practice) if not r["success"]),row["diagnosis"]))
     def start_fit(self):
         self.stage="learning";self.message="Training world/action heads on recorded transitions (no robot movement)"
-        self.future=self.pool.submit(fit,list(self.episodes),self.epochs,self.cycle);self.save()
+        self.fit_progress=None
+        self.future=self.pool.submit(fit,list(self.episodes),self.epochs,self.cycle,lambda n,total,loss:setattr(self,'fit_progress',(n,total,loss)));self.save()
     def request_help(self,d):
         self.stage="help";self.message=d["hint"];self.help_request=d;self.save()
     def next_evaluation(self):
         n=sum(r.get("cycle")==self.cycle for r in self.evaluation)
         if n<self.trials*4:
             methods=("pose","predictive","learned","hybrid")
-            self.begin(10000+self.cycle*100+n//4,0,methods[n%4],"evaluate")
+            self.begin(self.eval_seed_base+self.cycle*100+n//4,0,methods[n%4],"evaluate")
         else:
             rows=[r for r in self.evaluation if r["cycle"]==self.cycle]
             counts={m:sum(r["success"] for r in rows if r["method"]==m) for m in ("pose","predictive","learned","hybrid")}
@@ -169,7 +188,7 @@ class Mentor:
                 qualified=bool(counts["hybrid"]==self.trials and counts["hybrid"]>=max(counts["pose"],counts["predictive"])))
             if self.verification["qualified"]:
                 self.stage="complete";self.message="Hybrid passed the configured held-out trials; not proof of general superiority"
-                self.model.save(self.out/"qualified.pt");self.save()
+                self.model.save(self.out/"qualified.pt");self.publish();self.save()
             else:
                 bad=next((r for r in rows if r["method"]=="hybrid" and not r["success"]),rows[-1])
                 if self.auto_retry_remaining and len(self.practice)<28:
@@ -258,12 +277,19 @@ class Mentor:
         if len(self.practice)>=30:raise ValueError("Practice budget exhausted; start a new session")
         self.assistance.append(self.help_request);self.attempts=min(30,len(self.practice)+2)
         self.cycle+=1;self.begin_practice();self.save()
+    def publish(self):
+        if not self.library:return
+        folder=self.library/self.task;folder.mkdir(parents=True,exist_ok=True)
+        tmp=folder/"model.tmp";self.model.save(tmp);tmp.replace(folder/"model.pt")
+        meta=dict(protocol=PROTOCOL,task=self.task,source=str(self.out.resolve()),verification=self.verification,
+                  next_train_seed=self.train_seed,next_eval_seed=max(r["seed"] for r in self.evaluation)+100)
+        p=folder/"manifest.tmp";p.write_text(json.dumps(meta,indent=2),encoding="utf-8");p.replace(folder/"manifest.json")
     def save(self):
         report=dict(protocol=PROTOCOL,stage=self.stage,message=self.message,contract=getattr(self,"contract",None),
             capability=getattr(self,"capability",None),practice=self.practice,evaluation=self.evaluation,
             help_request=getattr(self,"help_request",None),assistance=self.assistance,
             model_validation=self.model.validation if self.model is not None else None,
-            current_step=self.env.step_count,remaining_auto_retries=self.auto_retry_remaining,
+            current_step=self.env.step_count,remaining_auto_retries=self.auto_retry_remaining,reused_skill=self.reused,
             verification=getattr(self,"verification",None))
         (self.out/"session.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     def close(self):

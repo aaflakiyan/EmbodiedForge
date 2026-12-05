@@ -11,7 +11,7 @@ def write(out):
         for row in r[key]:
             h+="<tr>"+"".join("<td>"+escape(str(row.get(k,"")))+"</td>" for k in ("seed","method","success","phase","steps","human_steps","reason"))+"</tr>"
         h+="</table>"
-    for k in ("capability","model_validation","verification","help_request"):
+    for k in ("capability","model_validation","verification","help_request","reused_skill"):
         h+="<h2>"+k.replace("_"," ").title()+"</h2><pre>"+escape(json.dumps(r.get(k),indent=2))+"</pre>"
     h+="<p>Evaluation is held out from training. Hybrid qualification is a finite configured trial result, not proof of superiority. Camera overlays are diagnostic; object geometry is privileged in this prototype.</p></html>"
     path=out/"report.html";path.write_text(h,encoding="utf-8");return path

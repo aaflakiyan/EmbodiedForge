@@ -24,7 +24,7 @@ class Studio:
         self.detail=tk.StringVar(value="Choose a physical task and press Teach yourself.")
         self.count=tk.StringVar(value="");self.arm=tk.StringVar(value="left")
         self.height=tk.DoubleVar(value=80);self.attempts=tk.StringVar(value="5")
-        self.steps=tk.StringVar(value="300");self.epochs=tk.StringVar(value="12");self.trials=tk.StringVar(value="2")
+        self.steps=tk.StringVar(value="300");self.epochs=tk.StringVar(value="12");self.trials=tk.StringVar(value="2");self.reuse=tk.BooleanVar(value=True)
         self.last_summary=None;self._build()
         root.protocol("WM_DELETE_WINDOW",self.close)
         if not smoke:root.after(500,self.arrange)
@@ -46,6 +46,7 @@ class Studio:
         params=ttk.LabelFrame(p,text="Experiment budget (change before starting)");params.pack(fill="x",pady=6)
         for title,var in (("Practice attempts",self.attempts),("Steps per episode",self.steps),("Training epochs",self.epochs),("Held-out trials per method",self.trials),("Table cm",self.height)):
             row=ttk.Frame(params);row.pack(fill="x");ttk.Label(row,text=title).pack(side="left");ttk.Entry(row,textvariable=var,width=8).pack(side="right")
+        ttk.Checkbutton(p,text="Reuse a previously qualified skill",variable=self.reuse).pack(anchor="w")
         ttk.Button(p,text="Teach yourself",style="Accent.TButton",command=self.start).pack(fill="x",pady=5)
         row=ttk.Frame(p);row.pack(fill="x")
         for title,fn in (("Pause",self.pause),("Continue",self.resume),("Step",self.step),("New session",self.new)):
@@ -90,7 +91,7 @@ class Studio:
             from .mentor import compile_task
             compile_task(self.instruction.get())
             stamp=datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-            self.session=Mentor(self.env,Path("runs/mentor")/stamp,int(self.attempts.get()),int(self.steps.get()),int(self.epochs.get()),int(self.trials.get()))
+            self.session=Mentor(self.env,Path("runs/mentor")/stamp,int(self.attempts.get()),int(self.steps.get()),int(self.epochs.get()),int(self.trials.get()),library="runs/mentor-library" if self.reuse.get() else None)
             with self.native.guard():self.session.start(self.instruction.get(),self.height.get()/100)
             self.running=True;self.refresh()
         except Exception as exc:
@@ -127,6 +128,12 @@ class Studio:
         self.obs=m.obs;self.status.set(m.stage.upper()+" | "+self.env.phase.upper())
         self.count.set(f"Practice: {sum(r['success'] for r in m.practice)}/{len(m.practice)} verified | Evaluation: {len(m.evaluation)} trials | step {self.env.step_count}")
         text=m.message
+        if m.reused:text+="\nSkill memory: "+("loaded a previous qualified model" if "source" in m.reused else "not loaded: "+m.reused.get("error",""))
+        if m.stage=="learning" and m.fit_progress:
+            n,total,loss=m.fit_progress;text+=f"\nTraining epoch {n}/{total} | loss {loss:.5f}"
+        if m.info and m.stage in ("practice","evaluate","human"):
+            text+="\nAction: "+m.info.get("selected","—")
+            for rec in m.info.get("scores",[])[:6]:text+=f"\n  {rec['name']}: {rec['predicted_error_m']*1000:.1f}mm predicted error"+(" / reject contact" if rec["contact"] else "")
         if m.stage=="help":
             d=m.help_request;text+="\nFailed phase: "+d["phase"]+" | "+d["reason"]
         if m.model:
