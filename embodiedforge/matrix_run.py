@@ -52,6 +52,7 @@ def rollout(env,plan,height,seed,name,config,models,steps,disturbance="none",pre
             changed=True
         if env.failure or (env.done and (disturbance=="none" or changed)):break
         # A completed task waits for scheduled disturbance with physics active but no new command.
+        obs=env.prepare_step()
         t=time.perf_counter()
         if env.done:a=np.zeros(14);info={"selected":"wait","scores":[],"blocked":False}
         else:a,info=choose_action(env,obs,config,models)
@@ -59,7 +60,7 @@ def rollout(env,plan,height,seed,name,config,models,steps,disturbance="none",pre
         if info["blocked"]:
             blocked=True;env.failure=info["selected"];break
         states.append(obs["features"]);actions.append(a)
-        obs,touched=env.step_task(a);contact|=touched
+        obs,touched=env.step_task(a,prepared=True);contact|=touched
         trace.append({"step":i+1,"time_s":float(env.data.time),"stage":env.index,"completed":env.completed,
                       "phase":env.stage,"error_m":env.error(),"selected":info["selected"],
                       "vision_valid":bool(obs["valid"]),"table_contact":bool(touched),"candidate_scores":info["scores"]})

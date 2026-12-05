@@ -12,6 +12,7 @@ class SuiteEnv(AdaptiveEnv):
         self.plan=validate_plan(PRESETS["reach"]);self.index=0;self.completed=0
         self.block_active=False;self.right_park=None;self.plan_live=False
         self.target_offset=np.zeros(3);self.requested_height=None;self.height_blocked=False
+        self.recovery_profile=None
         super().__init__(*args,**kwargs)
 
     def reset_plan(self,plan,height=.8,seed=0):
@@ -43,7 +44,7 @@ class SuiteEnv(AdaptiveEnv):
 
     def activate(self):
         s=self.current;self.task=s["kind"];self.stage="reach" if self.task=="reach" else "approach_high"
-        self.done=False;self.streak=0;self.touched=False;self.block_est=None;self.block_age=999
+        self.done=False;self.streak=0;self.touched=False;self.block_est=None;self.block_age=999;self.recovery_profile=None
         if self.task=="push":
             if not self.block_active:self.spawn_block(s["start"])
             self.goal=np.array(s["goal"],float)
@@ -85,6 +86,9 @@ class SuiteEnv(AdaptiveEnv):
         h=float(height)
         if not .70<=h<=.94:raise ValueError("Height must be 70–94 cm")
         self.requested_height=h;self.height_blocked=False;self.streak=0;self.done=False
+        if self.task=="push" and abs(h-self.height)>1e-7:
+            self.stage="approach_high";self.touched=False;self.block_est=None;self.block_age=999
+            self.obs=self.observe()
         if self.completed>self.index:self.completed=self.index
         self.events.append({"step":self.step_count,"event":"height_request","height":h})
 
@@ -106,8 +110,11 @@ class SuiteEnv(AdaptiveEnv):
         self.height_blocked=False;self.height=old+delta
         self.data.mocap_pos[self.mocap["table"],2]+=delta
         if self.block_active:self.data.qpos[self.block_q+2]+=delta
-        if self.task=="push":self.data.mocap_pos[self.goal_mocap,2]+=delta
-        self.markers()
+        if self.task=="push":
+            self.data.mocap_pos[self.goal_mocap,2]+=delta
+            self.right_park[2]+=delta
+            mujoco.mj_forward(self.model,self.data)
+        else:self.markers()
         if abs(goal-self.height)<1e-7:
             self.requested_height=None
             self.events.append({"step":self.step_count,"event":"height_complete","height":self.height})
@@ -121,26 +128,33 @@ class SuiteEnv(AdaptiveEnv):
         o=super().observe()
         if o["valid"]:
             p=self.block_est;v=self.goal-p[:2];direction=v/max(np.linalg.norm(v),1e-6)
-            behind=p[:2]-direction*(.025+RADIUS+.025)
-            if self.stage=="approach_high":xy=behind;z=.18
-            elif self.stage=="approach":xy=behind;z=.075
-            else:xy=self.goal-direction*.025;z=.075
+            high,standoff,push_z=self.recovery_profile or (.18,.025,.075)
+            behind=p[:2]-direction*(.025+RADIUS+standoff)
+            if self.stage=="approach_high":xy=behind;z=high
+            elif self.stage=="approach":xy=behind;z=push_z
+            else:xy=self.goal-direction*.025;z=push_z
             o["targets"][0]=[*xy,self.height+z]
             o["targets"][1]=self.right_park
             o["features"]=np.concatenate([o["q"],o["dq"],o["tips"].ravel(),o["targets"].ravel(),
                         (o["targets"]-o["tips"]).ravel(),[1.]]).astype(np.float32)
         return o
 
-    def step_task(self,action):
-        # Height changes are exogenous, not a learned policy output. Every method sees the same requested motion.
+    def prepare_step(self):
+        """Apply external geometry changes before controller prediction."""
+        old=self.height
         self.height_tick()
+        if old!=self.height:self.obs=self.observe()
+        return self.obs
+
+    def step_task(self,action,prepared=False):
+        if not prepared:self.prepare_step()
         obs,contact=G1Env.step(self,action);self.step_count+=1
         if contact:self.failure="Robot–table contact"
         if self.task=="reach":
             good=np.max(self.truth_error())<.045
         else:
             close=obs["valid"] and np.linalg.norm(obs["tips"][0]-obs["targets"][0])<.032
-            if close and self.stage in ("approach_high","approach"):
+            if close and self.stage in ("approach_high","approach") and self.requested_height is None:
                 self.stage="approach" if self.stage=="approach_high" else "push"
                 self.events.append({"step":self.step_count,"event":"phase","phase":self.stage})
                 obs=self.observe()

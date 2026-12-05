@@ -30,6 +30,11 @@ def scene(root,world,table):
     goal=ET.SubElement(world,"body",name="science_goal",mocap="true",pos="2.2 2.2 .003")
     ET.SubElement(goal,"geom",type="cylinder",size=".055 .002",rgba=".18 .85 .18 .65",
                   contype="0",conaffinity="0")
+    torso=root.find(".//body[@name='torso_link']")
+    ET.SubElement(torso,"camera",name="torso_view",pos=".10 0 .32",xyaxes="0 -1 0 .35 0 .93675",fovy="75")
+    for side in SIDES:
+        wrist=root.find(f".//body[@name='{side}_wrist_yaw_link']")
+        ET.SubElement(wrist,"camera",name=side+"_wrist_view",pos=".08 .035 .04",xyaxes="0 -1 0 .22 0 .9755",fovy="85")
     # A diagnostic front camera; the policy still uses only the overhead RGB-D sensor.
     ET.SubElement(world,"camera",name="front_view",pos="1.5 0 1.2",xyaxes="0 1 0 -.25 0 .968",fovy="52")
 
