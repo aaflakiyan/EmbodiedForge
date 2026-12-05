@@ -14,6 +14,9 @@ from .native import NativeViewport,CameraMonitor
 from .dashboard import plot
 from .plans import PRESETS,CONTROLLERS,SOURCES,LEARNED,PROTOCOL,validate_plan,validate_controller,reach,push
 from .suite import SuiteEnv,choose_action
+from .assist import Recovery,jog_action
+from .guidance import GuidanceMonitor
+from .studio_help import bind_help,GUIDE
 from .matrix_run import validate_spec
 from .lab import load_model
 
@@ -24,7 +27,7 @@ class Studio(Console):
         self.rect,self.panel=layout(root.winfo_screenwidth(),root.winfo_screenheight())
         root.geometry("%dx%d+%d+%d"%self.panel);root.minsize(450,460)
         self.env=SuiteEnv();self.obs=self.env.reset_plan(PRESETS["reach"],.8,10000)
-        self.native=NativeViewport(self.env);self.monitor=CameraMonitor(root)
+        self.native=NativeViewport(self.env);self.monitor=GuidanceMonitor(root,self.env,self.update_camera)
         self.models={};self.paths={};self.worker=None;self.events=SimpleQueue()
         self.saved=None;self.previewing=False;self.last_preview=None;self.paused=True
         self.reason="Choose a task and controller, then Run."
@@ -46,7 +49,12 @@ class Studio(Console):
         self.matrix_methods={k:tk.BooleanVar(value=k in ("classical","pose","predictive","act","hybrid")) for k in (*CONTROLLERS,"custom")}
         self.selected={m:tk.BooleanVar(value=m=="act") for m in LEARNED}
         self.params={k:tk.StringVar(value=v) for k,v in {"demos":"5","epochs":"10","steps":"200","trials":"1","height":"0.80","heights":"0.80","disturbances":"none,target","jitter":"0.008"}.items()}
-        self.report_path=None;self._layout();self.update_ui()
+        self.report_path=None;self.recovery=Recovery();self.auto_recovery=tk.BooleanVar(value=False)
+        self.manual_mode=False;self.manual_targets=None;self.jog_remaining=0
+        self.arm=tk.StringVar(value="left");self.jog_cm=tk.DoubleVar(value=1.0)
+        self.recording=False;self.demo_obs=[];self.demo_actions=[];self.demo_meta={}
+        self.tele_status=tk.StringVar(value="Take manual control to jog an arm.")
+        self._layout();bind_help(root);root.bind("<F1>",lambda _:self.quick_help(),add="+");self.update_ui()
         root.protocol("WM_DELETE_WINDOW",self.close)
         if not smoke:root.after(500,self.arrange)
         root.after(30,self.tick)
@@ -65,8 +73,9 @@ class Studio(Console):
         for label,fn in (("Run",self.run),("Pause",self.pause),("Step",self.step),("Reset",self.reset)):
             self.button(row,label,fn,side="left",accent=label=="Run")
         tabs=ttk.Notebook(r);tabs.pack(fill="both",expand=True,padx=8,pady=4);self.tabs=tabs
-        self.pages={k:ScrollPage(tabs) for k in ("Live","Tasks","Combine","Train / test","Evidence","Logs")}
+        self.pages={k:ScrollPage(tabs) for k in ("Live","Teleop","Tasks","Combine","Train / test","Evidence","Logs")}
         for k,p in self.pages.items():tabs.add(p,text=k)
+        ttk.Button(head,text="Quick start",command=self.quick_help).pack(anchor="w",pady=3)
         p=self.pages["Live"].body
         ttk.Label(p,text="1. Select a task",style="Section.TLabel").pack(anchor="w")
         for key in (*PRESETS,"custom"):
@@ -92,6 +101,8 @@ class Studio(Console):
         self.button(p,"Move push goal",self.apply_goal)
         row=ttk.Frame(p);row.pack(fill="x")
         ttk.Label(row,text="Reset seed").pack(side="left");ttk.Entry(row,textvariable=self.seed,width=12).pack(side="left")
+        self.button(p,"Explore / recover",self.explore,accent=True)
+        w=ttk.Checkbutton(p,text="Auto recovery on stall (explicit assisted run)",variable=self.auto_recovery);w.pack(anchor="w");self.manual.append(w)
         ttk.Label(p,text="4. Inspect the decision",style="Section.TLabel").pack(anchor="w",pady=(8,2))
         ttk.Label(p,textvariable=self.contribution,wraplength=440,justify="left").pack(anchor="w")
         self.candidates=ttk.Treeview(p,columns=("name","error","hit","cost"),show="headings",height=6)
@@ -107,6 +118,24 @@ class Studio(Console):
         for side in ("L","R"):
             for j in range(7):self.joints.insert("","end",iid=side+str(j),text=f"{side} / joint {j+1}")
         self.joints.pack(fill="x")
+        p=self.pages["Teleop"].body
+        ttk.Label(p,text="Teach the robot by moving its hands",style="Section.TLabel").pack(anchor="w")
+        ttk.Label(p,text="Select an arm and jog in world X/Y/Z. +X forward, +Y robot left, +Z up. Buttons move a Cartesian target; a bounded controller moves the joints.",wraplength=440).pack(anchor="w",pady=5)
+        self.button(p,"Take manual control",self.take_manual,accent=True)
+        row=ttk.Frame(p);row.pack(fill="x")
+        for side in ("left","right"):ttk.Radiobutton(row,text=side.title(),variable=self.arm,value=side).pack(side="left",padx=6)
+        self.slider(p,"Jog increment (cm)",self.jog_cm,.5,3)
+        for axis,name in enumerate(("X forward","Y lateral","Z up")):
+            row=ttk.Frame(p);row.pack(fill="x",pady=2)
+            self.button(row,name+" −",lambda a=axis:self.jog(a,-1),side="left")
+            self.button(row,name+" +",lambda a=axis:self.jog(a,1),side="left")
+        ttk.Label(p,text="Keyboard: W/S = X, A/D = Y, R/F = Z. Click inside the Teleop tab first. No held-key motion after release.",wraplength=440).pack(anchor="w",pady=5)
+        ttk.Label(p,textvariable=self.tele_status,wraplength=440).pack(anchor="w")
+        self.button(p,"Start recording",self.start_record)
+        self.button(p,"Save recording",self.save_record)
+        self.button(p,"Return to autonomy",self.end_manual)
+        for key,a,direction in (("w",0,1),("s",0,-1),("a",1,1),("d",1,-1),("r",2,1),("f",2,-1)):
+            self.root.bind("<KeyPress-"+key+">",lambda e,a=a,d=direction:self.key_jog(e,a,d),add="+")
         p=self.pages["Tasks"].body
         ttk.Label(p,text="Compose your own task",style="Section.TLabel").pack(anchor="w")
         ttk.Label(p,text="Reach: independent left/right XYZ targets; Z above table. Push: block start and destination XY. Metres. Consecutive push stages keep the same block. Up to 12 stages.",wraplength=440,justify="left").pack(anchor="w",pady=5)
@@ -166,6 +195,69 @@ class Studio(Console):
         self.logtext=tk.Text(self.pages["Logs"].body,width=35,height=25,wrap="word",bg="#142231",fg="#e2e8f0");self.logtext.pack(fill="x")
         ttk.Label(r,text="Simulation only · fixed pelvis · wrist pushers · v3",padding=(8,3),style="Muted.TLabel").pack(fill="x")
 
+    def quick_help(self):
+        messagebox.showinfo("EmbodiedForge quick start",GUIDE,parent=self.root)
+
+    def update_camera(self):
+        if not self.monitor.window.winfo_viewable():return
+        with self.native.guard():
+            self.monitor.update(self.obs,preview=self.previewing,manual=self.manual_targets if self.manual_mode else None)
+
+    def take_manual(self):
+        if self.worker:return
+        self.paused=True;self.manual_mode=True;self.recovery.active=False
+        self.manual_targets=self.obs["tips"].copy();self.jog_remaining=0
+        self.tele_status.set("Manual mode: choose an arm and jog. Autonomous controller paused.")
+        self.update_ui()
+
+    def end_manual(self):
+        self.paused=True;self.manual_mode=False;self.jog_remaining=0;self.recording=False
+        self.manual_targets=None;self.tele_status.set("Autonomy available; press Run to resume.")
+        self.update_ui()
+
+    def key_jog(self,event,axis,direction):
+        if self.tabs.select()!=str(self.pages["Teleop"]) or isinstance(event.widget,(tk.Entry,tk.Text,ttk.Entry,ttk.Combobox)):return
+        self.jog(axis,direction);return "break"
+
+    def jog(self,axis,direction):
+        if self.worker:return
+        if not self.manual_mode:self.take_manual()
+        if self.env.contact() or self.env.failure in ("Robot–table contact","Block fell"):
+            self.tele_status.set("Physical failure — reset before jogging");return
+        i=0 if self.arm.get()=="left" else 1
+        target=self.manual_targets.copy();target[i,axis]+=direction*self.jog_cm.get()/100
+        if not (.15<=target[i,0]<=.65 and abs(target[i,1])<=.45 and self.env.height+.035<=target[i,2]<=1.40):
+            self.tele_status.set("Jog rejected: target outside configured workspace");return
+        self.manual_targets=target;self.jog_remaining=12;self.paused=False
+        self.reason="Manual Cartesian jog";self.tele_status.set("Executing guarded jog")
+        self.update_ui()
+
+    def start_record(self):
+        if self.worker:return
+        if not self.manual_mode:self.take_manual()
+        self.demo_obs=[];self.demo_actions=[]
+        self.demo_meta={"protocol":PROTOCOL,"plan":deepcopy(self.env.plan),"seed":int(self.env.seed),"height_m":self.env.height,"start_step":self.env.step_count}
+        self.recording=True;self.tele_status.set("Recording manual task observations and actions")
+
+    def save_record(self):
+        self.recording=False
+        if not self.demo_obs:
+            self.tele_status.set("No recorded actions yet");return
+        path=filedialog.asksaveasfilename(defaultextension=".npz",filetypes=[("Demonstration","*.npz")])
+        if path:
+            meta=dict(self.demo_meta,success=bool(self.env.done and not self.env.failure),failure=self.env.failure,steps=len(self.demo_actions))
+            np.savez_compressed(path,observations=np.asarray(self.demo_obs,np.float32),actions=np.asarray(self.demo_actions,np.float32),metadata=json.dumps(meta))
+            self.tele_status.set(f"Saved {len(self.demo_actions)} steps. Inspect success before using as training data.")
+
+    def explore(self):
+        if self.worker:return
+        self.manual_mode=False;self.manual_targets=None;self.recording=False
+        with self.native.guard():
+            ok=self.recovery.start(self.env,self.obs,"operator request")
+            self.obs=self.env.obs
+        self.paused=not ok;self.reason=self.recovery.reason
+        self.event(self.reason);self.update_ui()
+
     def put_plan(self,p):
         self.plan_text.delete("1.0","end");self.plan_text.insert("1.0",json.dumps(p,indent=2))
     def read_plan(self):return validate_plan(json.loads(self.plan_text.get("1.0","end")))
@@ -200,6 +292,7 @@ class Studio(Console):
     def available(self):return all(s not in LEARNED or s in self.models for s in self.active_config["sources"])
     def switch(self):
         if self.worker:return
+        self.end_manual();self.recovery=Recovery()
         try:
             self.active_config=self.config_for(self.method.get())
             if not self.available():self.paused=True;self.reason="Train/load missing action sources first"
@@ -208,6 +301,7 @@ class Studio(Console):
         except Exception as e:self.fail(str(e))
     def reset(self):
         if self.worker:return
+        self.end_manual();self.recovery=Recovery()
         try:
             seed=int(self.seed.get())
             if seed<0:raise ValueError("Nonnegative seed required")
@@ -226,6 +320,7 @@ class Studio(Console):
         if self.env.task=="push":self.apply_goal()
         else:self.intervention(lambda:self.env.shift_targets(self.x.get()/100,self.shift.get()/100,self.z.get()/100),"Targets shifted")
     def retask(self):
+        self.end_manual();self.recovery=Recovery()
         self.intervention(lambda:self.env.switch_plan(self.plan_for(self.task.get())),"Task switched live")
         self.goalx.set(self.env.goal[0]*100);self.goaly.set(self.env.goal[1]*100)
         self.x.set(0);self.shift.set(0);self.z.set(0)
@@ -234,13 +329,33 @@ class Studio(Console):
             with self.native.guard():
                 if self.env.contact():self.env.failure="Robot–table contact"
                 else:
-                    a,self.details=choose_action(self.env,self.obs,self.active_config,self.models)
-                    if self.details["blocked"]:self.env.failure=self.details["selected"]
-                    else:self.obs,_=self.env.step_task(a)
+                    self.obs=self.env.prepare_step()
+                    if self.manual_mode:
+                        a,self.details=jog_action(self.env,self.obs,self.manual_targets)
+                    else:
+                        if self.auto_recovery.get() and (self.recovery.stall(self.env,self.obs) or (self.recovery.active and self.recovery.remaining<=0)):
+                            if not self.recovery.start(self.env,self.obs,"stalled progress"):
+                                self.paused=True;self.reason=self.recovery.reason;self.update_ui();return
+                            self.obs=self.env.obs;self.reason=self.recovery.reason
+                        if self.recovery.active and self.recovery.remaining<=0:
+                            self.paused=True;self.reason="Recovery attempt ended; inspect or try again";return
+                        a,self.details=self.recovery.action(self.env,self.obs,self.active_config,self.models)
+                        if self.details["blocked"] and self.auto_recovery.get() and self.recovery.start(self.env,self.obs,"candidate rejected"):
+                            self.obs=self.env.obs;self.reason=self.recovery.reason
+                            a,self.details=self.recovery.action(self.env,self.obs,self.active_config,self.models)
+                    if self.details["blocked"]:
+                        self.env.failure=self.details["selected"]
+                    else:
+                        if self.recording and self.manual_mode:
+                            self.demo_obs.append(self.obs["features"].copy());self.demo_actions.append(a.copy())
+                        self.obs,_=self.env.step_task(a,prepared=True)
+                    if self.manual_mode:self.jog_remaining-=1
                 e=self.env.error()
             self.errors["Tracking"].append(e);self.errors["Tracking"]=self.errors["Tracking"][-300:]
             if self.env.failure:self.paused=True;self.reason=self.env.failure
-            elif self.env.done:self.paused=True;self.reason="Task completed"
+            elif self.env.done:self.paused=True;self.reason="Task completed";self.recovery.active=False
+            elif self.manual_mode and (self.jog_remaining<=0 or np.max(np.linalg.norm(self.obs["tips"]-self.manual_targets,axis=1))<.008):
+                self.paused=True;self.tele_status.set("Jog ended; select next movement")
             elif self.env.step_count>=600:self.paused=True;self.reason="Manual limit reached"
             self.update_ui()
         except Exception as e:self.fail(str(e))
@@ -252,7 +367,7 @@ class Studio(Console):
             self.stage.set(f"{self.env.completed}/{len(self.env.plan['stages'])} complete · {self.env.stage.upper()}")
             pending="" if self.env.requested_height is None else f" → {100*self.env.requested_height:.1f}cm"+(" (blocked)" if self.env.height_blocked else "")
             self.status.set(f"{self.env.plan['name']} | {'PAUSED' if self.paused else 'RUNNING'}\n{self.reason}\n{self.method.get()} | {100*self.env.height:.1f}cm{pending} | step {self.env.step_count}\nError {self.env.error():.3f}m | vision {self.obs['valid']}")
-            self.contribution.set("Sources: "+", ".join(self.active_config["sources"])+"\nSelected: "+self.details.get("selected","—"))
+            self.contribution.set("Sources: "+", ".join(self.active_config["sources"])+"\nSelected: "+self.details.get("selected","—")+f"\nRecovery attempts: {self.recovery.attempts}/3")
             for row in self.candidates.get_children():self.candidates.delete(row)
             for r in self.details.get("scores",[]):self.candidates.insert("","end",values=(r["name"],f"{r['predicted_error_m']:.3f}",str(r["contact"]),f"{r['score']:.4f}"))
             for i,k in enumerate([s+str(j) for s in ("L","R") for j in range(7)]):self.joints.item(k,values=(f"{self.obs['q'][i]:.3f}",f"{self.obs['dq'][i]:.3f}"))
@@ -264,6 +379,7 @@ class Studio(Console):
         m,model=load_model(path);self.models[m]=model;self.paths[m]=str(Path(path).resolve());self.load_status.set("Loaded: "+", ".join(self.models))
     def start_job(self,evaluate_only):
         if self.worker:return
+        self.end_manual();self.recovery=Recovery()
         try:
             p={k:v.get() for k,v in self.params.items()}
             methods=[] if evaluate_only else [m for m,v in self.selected.items() if v.get()]
