@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
-from embodiedforge.tasks import WorkbenchEnv, validate_props, DEFAULT_PROPS
+from embodiedforge.tasks import (WorkbenchEnv, validate_props, DEFAULT_PROPS,
+    parse_waypoints, format_waypoints, validate_scene, DEFAULT_WAYPOINTS)
 
 def test_custom_scene_validation():
     assert validate_props(DEFAULT_PROPS)["box"][0]
@@ -32,3 +33,16 @@ def test_task_catalogue_and_physical_objects():
         obs,touched=env.step(np.zeros(14))
         assert np.isfinite(obs["features"]).all()
     finally:env.close()
+
+def test_scene_roundtrip_and_waypoint_bounds():
+    import json
+    points=parse_waypoints("0,0,0; .06,-.02,.05")
+    assert parse_waypoints(format_waypoints(points))==points
+    with pytest.raises(ValueError):parse_waypoints("0,0,.5")
+    with pytest.raises(ValueError):parse_waypoints("nan,0,0")
+    scene={"schema":1,"task":"custom","seed":13,"step_limit":200,"height_m":.85,
+           "target_x_m":.40,"target_y_shift_m":.02,"props":DEFAULT_PROPS,
+           "waypoints":points,"avoid_prop_contacts":True}
+    assert validate_scene(json.loads(json.dumps(scene)))==validate_scene(scene)
+    scene["height_m"]=5
+    with pytest.raises(ValueError):validate_scene(scene)

@@ -10,10 +10,10 @@ from .g1 import G1Env, MODEL, SIDES
 
 CATALOG = {
     "reach": ("Bimanual reach", "Reach both coloured targets; identical reaching objective to the benchmark."),
-    "sequence": ("Sequential reach", "Complete three successive pairs of targets without resetting the arms."),
+    "sequence": ("Sequential reach", "Complete an editable series of bimanual target pairs without resetting the arms."),
     "clutter": ("Reach through clutter", "Reach both targets while avoiding contact with movable tabletop obstacles."),
     "push": ("Push a block", "Approach the orange block, then push it forward into the green goal zone. Experimental; not a validated grasp policy."),
-    "custom": ("Custom workbench", "Place up to three physical props, then inspect and try the existing reaching controller. No automatic object-manipulation objective.")
+    "custom": ("Custom workbench", "Place physical props and define your own ordered bimanual waypoints. No automatic grasp or object-manipulation objective.")
 }
 # name, shape, MuJoCo half sizes, vertical half size, mass, colour
 PROPS = (
@@ -22,6 +22,7 @@ PROPS = (
     ("obstacle", "box", ".035 .055 .075", .075, .28, ".33 .42 .55 1"),
 )
 DEFAULT_PROPS = {"box": (True,.48,.18),"cylinder": (True,.52,-.18),"obstacle": (True,.59,0.)}
+DEFAULT_WAYPOINTS = ((0.,0.,0.),(.055,-.035,.025),(.015,.045,.060))
 
 def add_workbench(root,world,table):
     # Decorative legs are noncolliding: preserve original reaching physics.
@@ -56,11 +57,48 @@ def validate_props(config):
             if np.hypot(x-xx,y-yy)<.13:raise ValueError(f"{n} and {m} are too close (minimum 13 cm)")
     return out
 
+def validate_waypoints(values):
+    """Symmetric bimanual offsets relative to the seeded target pair, in metres."""
+    points=tuple(tuple(float(v) for v in p) for p in values)
+    if not 1<=len(points)<=12:raise ValueError("Use 1–12 waypoint pairs")
+    for i,p in enumerate(points):
+        if len(p)!=3 or not np.isfinite(p).all():raise ValueError(f"Waypoint {i+1}: enter dx, dy, dz")
+        dx,dy,dz=p
+        if not -.03<=dx<=.14 or not -.08<=dy<=.08 or not -.04<=dz<=.12:
+            raise ValueError(f"Waypoint {i+1}: dx -.03–.14, dy -.08–.08, dz -.04–.12 m")
+    return points
+
+def parse_waypoints(text):
+    return validate_waypoints([row.strip().split(",") for row in text.split(";") if row.strip()])
+
+def format_waypoints(points):
+    return "; ".join(",".join(f"{v:.3g}" for v in p) for p in points)
+
+def validate_scene(data):
+    """Portable declarative scene configuration, not executable code."""
+    if not isinstance(data,dict) or data.get("schema")!=1:raise ValueError("Expected scene schema version 1")
+    task=data["task"]
+    if task not in CATALOG:raise ValueError("Unknown task")
+    seed=data["seed"];limit=data["step_limit"]
+    if type(seed)!=int or not 0<=seed<2**63:raise ValueError("Invalid scene seed")
+    if type(limit)!=int or not 1<=limit<=100000:raise ValueError("Invalid step limit")
+    h,x,s=map(float,(data["height_m"],data["target_x_m"],data["target_y_shift_m"]))
+    if not np.isfinite([h,x,s]).all() or not .60<=h<=1.02 or not .33<=x<=.48 or not -.10<=s<=.10:
+        raise ValueError("Scene geometry outside supported ranges")
+    props=validate_props(data["props"])
+    points=validate_waypoints(data["waypoints"])
+    avoid=data.get("avoid_prop_contacts",True)
+    if not isinstance(avoid,bool):raise ValueError("avoid_prop_contacts must be true/false")
+    return {"schema":1,"task":task,"seed":seed,"step_limit":limit,"height_m":h,
+            "target_x_m":x,"target_y_shift_m":s,"props":props,"waypoints":points,
+            "avoid_prop_contacts":avoid}
+
 class WorkbenchEnv(G1Env):
     def __init__(self,path=MODEL,size=192):
         self.task="reach";self.stage=0;self.streak=0;self.task_done=False
         self.failure="";self.object_touched=False;self.contact_names=set()
         self.custom=dict(DEFAULT_PROPS)
+        self.waypoints=DEFAULT_WAYPOINTS;self.avoid_prop_contacts=True
         self._resetting=False;self._override_x=None;self._shift=0.
         super().__init__(path,size,scene_builder=add_workbench)
         self.prop_geoms={self.model.geom("prop_"+p[0]+"_geom").id:p[0] for p in PROPS}
@@ -70,10 +108,12 @@ class WorkbenchEnv(G1Env):
         self.push_start=.46
         self.leg_ids=[i for i in range(self.model.ngeom) if (mujoco.mj_id2name(self.model,mujoco.mjtObj.mjOBJ_GEOM,i) or "").startswith("leg_")]
 
-    def choose(self,task,config=None):
+    def choose(self,task,config=None,waypoints=None,avoid_prop_contacts=True):
         if task not in CATALOG:raise ValueError("Unknown task")
-        if config is not None:self.custom=validate_props(config)
-        self.task=task
+        props=self.custom if config is None else validate_props(config)
+        points=validate_waypoints(waypoints if waypoints is not None else DEFAULT_WAYPOINTS)
+        self.custom=props;self.waypoints=points
+        self.avoid_prop_contacts=bool(avoid_prop_contacts);self.task=task
 
     def reset(self,height=.80,seed=0,x=None,yshift=0.):
         self.stage=self.streak=0;self.task_done=False;self.failure=""
@@ -107,8 +147,8 @@ class WorkbenchEnv(G1Env):
     def _markers(self):
         positions=np.array([[self.x,self.ys[0],self.height+.12],
                             [self.x,self.ys[1],self.height+.12]])
-        if self.task=="sequence":
-            dx,dy,dz=((0.,0.,0.),(.055,-.035,.025),(.015,.045,.060))[min(self.stage,2)]
+        if self.task in ("sequence","custom"):
+            dx,dy,dz=self.waypoints[min(self.stage,len(self.waypoints)-1)]
             positions[:,0]+=dx;positions[0,1]+=dy;positions[1,1]-=dy;positions[:,2]+=dz
         elif self.task=="push":
             positions[0]=[self.push_start+(-.075 if self.stage==0 else .135),self.ys[0],self.height+.065]
@@ -139,7 +179,8 @@ class WorkbenchEnv(G1Env):
             if prop:
                 self.contact_names.add(prop)
                 if self.task=="push" and prop=="box":self.object_touched=True
-                if self.task=="clutter":self.failure="Robot touched a clutter object"
+                if self.task=="clutter" or (self.task=="custom" and self.avoid_prop_contacts):
+                    self.failure="Robot touched a tabletop obstacle"
 
     def object_position(self,name):
         return self.data.qpos[self.prop_qids[name]:self.prop_qids[name]+3].copy()
@@ -150,7 +191,8 @@ class WorkbenchEnv(G1Env):
         if self.failure:return obs,table_contact
         # Use measured camera errors to trigger intermediate stages, not privileged positions.
         measured=bool(obs["valid"] and np.max(np.linalg.norm(obs["targets"]-obs["tips"],axis=1))<.04)
-        if self.task=="sequence" and self.stage<2 or self.task=="push" and self.stage==0:
+        if ((self.task in ("sequence","custom") and self.stage<len(self.waypoints)-1)
+                or (self.task=="push" and self.stage==0)):
             self.streak=self.streak+1 if measured else 0
             if self.streak>=3:
                 self.stage+=1;self.streak=0;self._markers();obs=self.observe()
@@ -165,10 +207,9 @@ class WorkbenchEnv(G1Env):
         return obs,table_contact
 
     def task_status(self):
-        if self.task=="sequence":return f"Waypoint {self.stage+1}/3"
+        if self.task in ("sequence","custom"):return f"Waypoint {self.stage+1}/{len(self.waypoints)} | prop contacts: {', '.join(sorted(self.contact_names)) or 'none'}"
         if self.task=="push":
             displacement=self.object_position("box")[0]-self.push_start
             return f"{'Approach' if self.stage==0 else 'Push'} | block moved {displacement*100:.1f} cm | contact {self.object_touched}"
         if self.task=="clutter":return f"Clutter contacts: {', '.join(sorted(self.contact_names)) or 'none'}"
-        if self.task=="custom":return "Custom scene | reach objective only"
         return "Bimanual reach"

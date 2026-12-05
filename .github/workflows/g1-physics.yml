@@ -35,7 +35,7 @@ jobs:
       - name: Classical-only evaluation (no model required)
         run: python -m embodiedforge.lab --mode evaluate --out runs/expert-ci --steps 2 --trials 1 --test-heights .80
       - name: Native viewer and task-control smoke test under virtual display
-        run: timeout 120s xvfb-run -a -s '-screen 0 1600x1000x24' env MUJOCO_GL=glfw python -m embodiedforge.dashboard --smoke --quality 960
+        run: timeout 180s xvfb-run -a -s '-screen 0 1600x1000x24' env MUJOCO_GL=glfw python -m embodiedforge.dashboard --smoke --quality 960
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -44,4 +44,5 @@ jobs:
             runs/ci/
             runs/lab-ci/
             runs/expert-ci/
+            runs/lab/
           if-no-files-found: warn

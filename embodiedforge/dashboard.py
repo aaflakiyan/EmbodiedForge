@@ -17,7 +17,8 @@ from .g1 import G1Env, RATE, JOINTS
 from .lab import METHODS, load_model, policy_action
 from .desktop import ScrollPage, window_layout, style_ui, fit_image
 from .native import NativeViewport, CameraMonitor, place_native_windows
-from .tasks import WorkbenchEnv, CATALOG, PROPS, DEFAULT_PROPS, validate_props
+from .tasks import (WorkbenchEnv, CATALOG, PROPS, DEFAULT_PROPS, DEFAULT_WAYPOINTS,
+                    validate_props, parse_waypoints, format_waypoints, validate_scene)
 from functools import wraps
 
 COLORS={"classical":"#334155","bc":"#8b5cf6","act":"#2563eb","diffusion":"#d97706","hybrid":"#059669"}
@@ -90,6 +91,8 @@ class Lab:
         self.prop_config={name:(tk.BooleanVar(value=enabled),tk.StringVar(value=str(x)),tk.StringVar(value=str(y)))
                           for name,(enabled,x,y) in DEFAULT_PROPS.items()}
         self.taskinfo=tk.StringVar(value=CATALOG["reach"][1])
+        self.waypoint_text=tk.StringVar(value=format_waypoints(DEFAULT_WAYPOINTS))
+        self.avoid_props=tk.BooleanVar(value=True)
         self._layout()
         self.camera_monitor=CameraMonitor(root)
         self.viewport=NativeViewport(self.env)
@@ -147,7 +150,16 @@ class Lab:
             ttk.Checkbutton(editor,text=name.capitalize(),variable=active).grid(row=row,column=0,sticky="w")
             ttk.Entry(editor,textvariable=x,width=8).grid(row=row,column=1,padx=4,pady=3)
             ttk.Entry(editor,textvariable=y,width=8).grid(row=row,column=2,padx=4,pady=3)
-        ttk.Button(editor,text="Load custom scene",command=self.load_custom).grid(row=5,column=0,columnspan=3,sticky="ew",pady=5)
+        ttk.Checkbutton(editor,text="Stop on robot–prop contact",variable=self.avoid_props).grid(row=5,column=0,columnspan=3,sticky="w",pady=4)
+        ttk.Button(editor,text="Load custom scene",command=self.load_custom).grid(row=6,column=0,columnspan=3,sticky="ew",pady=5)
+        sequence=ttk.LabelFrame(taskpanel,text="Waypoint editor • Sequence / Custom");sequence.pack(fill="x",pady=8)
+        ttk.Label(sequence,text="One dx,dy,dz triple per stage, separated by semicolons. X/Z are offsets in metres; Y is mirrored for the two hands.",wraplength=410).pack(anchor="w")
+        ttk.Entry(sequence,textvariable=self.waypoint_text).pack(fill="x",pady=6)
+        ttk.Label(sequence,text="1–12 stages; dx −.03… .14, dy −.08… .08, dz −.04… .12 m.",wraplength=410,style="Muted.TLabel").pack(anchor="w")
+        ttk.Button(sequence,text="Restore default sequence",command=lambda:self.waypoint_text.set(format_waypoints(DEFAULT_WAYPOINTS))).pack(anchor="w",pady=4)
+        scenario=ttk.Frame(taskpanel);scenario.pack(fill="x",pady=6)
+        ttk.Button(scenario,text="Save loaded scene…",command=self.save_scene).pack(side="left",padx=2)
+        ttk.Button(scenario,text="Load scene file…",command=self.open_scene).pack(side="left",padx=2)
         ttk.Label(taskpanel,text="Advanced tasks are interactive research prototypes. Existing BC, ACT and diffusion training is for the original reach benchmark only.",wraplength=410,style="Muted.TLabel").pack(anchor="w")
         ttk.Label(telemetry,text="Live RGB-D observations",style="Section.TLabel").pack(anchor="w")
         ttk.Label(telemetry,text="Actual sensor resolution 192 × 192; enlarged for inspection.",style="Muted.TLabel",wraplength=440).pack(anchor="w",pady=(0,6))
@@ -291,12 +303,59 @@ class Lab:
             config=None
             if self.task.get()=="custom":
                 config=validate_props({name:(enabled.get(),x.get(),y.get()) for name,(enabled,x,y) in self.prop_config.items()})
-            with self.viewport.guard():self.env.choose(self.task.get(),config)
+            points=parse_waypoints(self.waypoint_text.get()) if self.task.get() in ("sequence","custom") else DEFAULT_WAYPOINTS
+            with self.viewport.guard():self.env.choose(self.task.get(),config,points,self.avoid_props.get())
             if self.env.task!="reach":self.method.set("classical")
             self.reset()
             self.log("Loaded task: "+CATALOG[self.env.task][0])
         except Exception as e:
             self.paused=True;self.reason=str(e);self.update_status();messagebox.showerror("Task not loaded",str(e))
+
+    def scene_snapshot(self):
+        return validate_scene({"schema":1,"task":self.env.task,"seed":self.active_seed,
+            "step_limit":int(self.manual_limit.get()),"height_m":self.env.height,
+            "target_x_m":self.env.x,"target_y_shift_m":self.active_shift,
+            "props":self.env.custom,"waypoints":self.env.waypoints,
+            "avoid_prop_contacts":self.env.avoid_prop_contacts})
+
+    def restore_scene(self,data):
+        scene=validate_scene(data)
+        self.paused=True
+        self.task.set(scene["task"]);self.task_preview()
+        for name,(active,x,y) in scene["props"].items():
+            controls=self.prop_config[name]
+            controls[0].set(active);controls[1].set(str(x));controls[2].set(str(y))
+        self.waypoint_text.set(format_waypoints(scene["waypoints"]))
+        self.avoid_props.set(scene["avoid_prop_contacts"])
+        self.manual_limit.set(str(scene["step_limit"]))
+        self.height.set(scene["height_m"]);self.seed.set(str(scene["seed"]))
+        self.x.set(scene["target_x_m"]);self.yshift.set(scene["target_y_shift_m"])
+        with self.viewport.guard():
+            self.env.choose(scene["task"],scene["props"],scene["waypoints"],scene["avoid_prop_contacts"])
+            self.obs=self.env.reset(scene["height_m"],scene["seed"],x=scene["target_x_m"],yshift=scene["target_y_shift_m"])
+            self.active_seed=scene["seed"];self.active_shift=scene["target_y_shift_m"]
+        self.method.set("classical")
+        self.errors={"Left":[],"Right":[]};self.steps=self.stable=0
+        self.last_action=np.zeros(14);self.choice="-";self.latency=0
+        self.reason="Scene restored — press Run"
+        self.render()
+
+    def save_scene(self):
+        try:
+            scene=self.scene_snapshot()
+            path=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("EmbodiedForge scene","*.json")])
+            if path:
+                Path(path).write_text(json.dumps(scene,indent=2),encoding="utf-8")
+                self.log("Saved scene: "+path)
+        except Exception as e:messagebox.showerror("Scene not saved",str(e))
+
+    def open_scene(self):
+        path=filedialog.askopenfilename(filetypes=[("EmbodiedForge scene","*.json")])
+        if path:
+            try:
+                self.restore_scene(json.loads(Path(path).read_text(encoding="utf-8")))
+                self.log("Loaded scene: "+path)
+            except Exception as e:messagebox.showerror("Scene not loaded",str(e))
 
     def preset(self,name):
         values={"quick":{"demos":"5","epochs":"5","steps":"120","trials":"2","train_heights":".80","test_heights":".75,.80,.85"},
@@ -583,7 +642,11 @@ def main():
                 app.step_once();assert app.steps==1
                 app.task.set("push");app.load_task();assert app.env.task=="push"
                 app.height.set(.80);app.apply();assert abs(app.env.height-.80)<1e-8 and app.steps==0
-                app.task.set("custom");app.load_task();assert app.env.task=="custom"
+                app.waypoint_text.set("0,0,0; .04,.02,.04")
+                app.task.set("custom");app.load_task();assert app.env.task=="custom" and len(app.env.waypoints)==2
+                snapshot=app.scene_snapshot()
+                app.task.set("reach");app.load_task();assert app.env.task=="reach"
+                app.restore_scene(snapshot);assert app.env.task=="custom" and len(app.env.waypoints)==2
                 app.task.set("reach");app.load_task();assert app.env.task=="reach"
                 app.open_cameras();root.update_idletasks();app.camera_monitor.update(app.obs)
                 assert app.camera_monitor.labels[0].image.width()>70
@@ -591,9 +654,48 @@ def main():
                 assert app.rgb.image.width()>90 and app.jointtree.item("Lelbow")["values"]
                 app.preset("quick");assert app.params["demos"].get()=="5"
                 app.pause();assert app.paused
-                print("Native MuJoCo workstation, tasks and control smoke test passed",flush=True)
-            except Exception as e:failures.append(e)
-            finally:app.close()
+                # Exercise actual GUI-launched worker, checkpoint loading and result event handling.
+                for k,v in {"demos":"1","epochs":"1","steps":"2","trials":"1","test_heights":".80"}.items():
+                    app.params[k].set(v)
+                for m in METHODS:app.selected[m].set(True)
+                app.success_only.set(False);app.evaluate.set(True)
+                app.start_job("train")
+                assert app.process is not None
+                deadline=time.monotonic()+75
+                def worker_check():
+                    if app.closed:return
+                    try:
+                        if app.process is not None:
+                            if time.monotonic()>deadline:raise TimeoutError("GUI worker timed out")
+                            root.after(250,worker_check);return
+                        assert app.trainstatus.get()=="Job completed",app.trainstatus.get()
+                        assert set(app.models)==set(METHODS)
+                        assert len(app.results.get_children())==5
+                        for method in ("bc","act","diffusion","hybrid"):
+                            app.method.set(method);app.switch()
+                            assert app.selected_model() is not None and app.paused
+                            app.step_once();assert app.steps==1
+                        app.method.set("classical");app.switch()
+                        app.start_job("evaluate")
+                        assert app.process is not None
+                        app.stop_job()
+                        stop_deadline=time.monotonic()+10
+                        def stopped():
+                            if app.closed:return
+                            try:
+                                if app.process is not None:
+                                    if time.monotonic()>stop_deadline:raise TimeoutError("Stop did not terminate worker")
+                                    root.after(150,stopped);return
+                                assert "stopped or failed" in app.trainstatus.get()
+                                print("Native viewer, task editor, camera, GUI training/evaluation/model switching and stop tests passed",flush=True)
+                            except Exception as e:failures.append(e)
+                            finally:
+                                if app.process is None or failures:app.close()
+                        root.after(150,stopped)
+                    except Exception as e:failures.append(e);app.close()
+                root.after(250,worker_check)
+            except Exception as e:
+                failures.append(e);app.close()
         root.after(500,check)
     root.mainloop()
     if failures:raise failures[0]
