@@ -31,6 +31,29 @@ python -m pytest -q
 python -m embodiedforge.benchmark --demos 40 --epochs 20 --trials 10
 ```
 
+## Research laboratory GUI (recommended)
+
+After installation, launch the complete desktop dashboard:
+
+```powershell
+python -m embodiedforge.dashboard
+```
+
+No training needed for classical control. Windows Python from python.org includes Tkinter; on Linux install Tk support for your Python distribution. Use a desktop OpenGL backend (unset MUJOCO_GL if you set osmesa earlier).
+
+- **Simulation:** live MuJoCo overview, actual RGB and depth images, controller selection, table height and target position sliders, apply geometry, pause/run/single-step, matched-seed reset, camera angle, playback rate, and live q/dq/action and tracking-error plots. Geometry sliders take effect when Apply geometry is clicked; this pauses the simulation so intersections can be inspected. Reset returns to seeded target positions.
+- **Training:** choose MLP behaviour cloning, compact ACT-style CVAE, or compact conditional DDPM diffusion policy. All selected models train on the same classical-expert dataset. Configure demonstrations, epochs, learning rate, batch size, seed, episode horizon, train/test heights and evaluation trials. Successful-only filtering is optional. Incomplete demonstrations are clearly reported. A separate worker process streams progress, training losses and checkpoints back to the GUI.
+- **Results:** evaluate loaded policies without retraining or evaluate after training. Classical and hybrid (when its selected base is available) are included using identical observations, action limits and paired test seeds. Results show actual success, mean maximum hand error and contact counts.
+- **Logs:** worker command, progress, warnings and failure details. Stop job terminates the local worker. Completed checkpoints load automatically. Load model supports earlier ACT checkpoints too.
+
+Each worker job writes a unique directory under runs/lab/ with configuration, expert outcomes, dataset, model weights, loss curves and optional evaluation CSV/JSON. Train and test seeds are disjoint; height lists can overlap to establish in-distribution baselines. Training loss scales differ across objectives. All policies are lightweight research implementations using shared 47-D camera-derived/proprioceptive features, not original full image-based ACT/Diffusion Policy or pretrained VLAs. The hybrid selects between learned, classical and blended actions; it is not separately trained. Simulation speed is best effort; rendering may limit wall-clock rate.
+
+Example CLI equivalent:
+
+```bash
+python -m embodiedforge.lab --out runs/example --methods bc act diffusion --demos 40 --epochs 20 --steps 120 --train-heights .80 --test-heights .70 .80 .90 --trials 5 --evaluate
+```
+
 ## Interactive desktop simulation (no training required)
 
 On Windows PowerShell, after installing dependencies and fetching assets:
@@ -65,6 +88,6 @@ Output: runs/g1/trials.csv, summary.json, expert_trials.json, expert_data.npz, a
 
 ## Validation and limitations
 
-The G1 integration is experimental and pending actual MuJoCo execution. GitHub Actions installs pinned MuJoCo, retrieves assets, checks camera geometry and runs a tiny integration benchmark. Smoke-test success rates are not research results. The initial local authoring environment could not resolve PyPI or GitHub download hosts. Do not interpret unrun code, smoke-test results or the earlier planar-arm experiment as evidence of humanoid generalisation.
+Earlier G1 physics and integration smoke tests passed in GitHub Actions, but the short 12-step smoke rollouts did not achieve success. The new dashboard and expanded learning methods require their own validation. GitHub Actions installs pinned MuJoCo, retrieves assets, checks camera geometry and runs a tiny integration benchmark. Smoke-test success rates are not research results. The initial local authoring environment could not resolve PyPI or GitHub download hosts. Do not interpret unrun code, smoke-test results or the earlier planar-arm experiment as evidence of humanoid generalisation.
 
 Next: establish successful expert rollouts, refine contact metrics, run multi-seed learning curves, add realistic objects and hands, then introduce contact-aware adaptive control and predictive reasoning.

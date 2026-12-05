@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install headless OpenGL
-        run: sudo apt-get update && sudo apt-get install -y libosmesa6 libgl1
+        run: sudo apt-get update && sudo apt-get install -y libosmesa6 libgl1 xvfb xauth python3-tk
       - name: Install CPU PyTorch and MuJoCo
         run: |
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
@@ -30,9 +30,15 @@ jobs:
         run: python -m pytest -q
       - name: Matched-seed integration smoke benchmark
         run: python -m embodiedforge.benchmark --demos 2 --epochs 1 --trials 1 --steps 12 --heights .75 .80 .85 --out runs/ci
+      - name: Laboratory worker smoke test (all three learned methods)
+        run: python -m embodiedforge.lab --out runs/lab-ci --methods bc act diffusion --demos 1 --epochs 1 --steps 2 --trials 1 --test-heights .80 --evaluate
+      - name: GUI smoke test under virtual display
+        run: timeout 90s xvfb-run -a env MUJOCO_GL=glfw python -m embodiedforge.dashboard --smoke
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: g1-validation
-          path: runs/ci/
+          path: |
+            runs/ci/
+            runs/lab-ci/
           if-no-files-found: warn
