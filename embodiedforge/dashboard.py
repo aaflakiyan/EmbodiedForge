@@ -16,7 +16,7 @@ import torch
 from .g1 import G1Env, RATE, JOINTS
 from .lab import METHODS, load_model, policy_action
 from .desktop import ScrollPage, window_layout, style_ui, fit_image
-from .native import NativeViewport, CameraMonitor, depth_rgb
+from .native import NativeViewport, CameraMonitor, place_native_windows
 from .tasks import WorkbenchEnv, CATALOG, PROPS, DEFAULT_PROPS, validate_props
 from functools import wraps
 
@@ -72,11 +72,13 @@ class Lab:
         self.models={};self.paths={};self.process=None;self.events=SimpleQueue()
         self.errors={"Left":[],"Right":[]};self.losses={}
         self.paused=True;self.stable=0;self.steps=0;self.choice="-";self.latency=0
-        self.last_action=np.zeros(14);self.obs=self.env.reset(.80,10000)
+        self.active_seed=10000;self.active_shift=0.
+        self.last_action=np.zeros(14);self.obs=self.env.reset(.80,self.active_seed)
         self.reason="Ready — press Run"
         self.height=tk.DoubleVar(value=.80);self.seed=tk.StringVar(value="10000")
         self.method=tk.StringVar(value="classical");self.base=tk.StringVar(value="act")
         self.speed=tk.DoubleVar(value=1);self.x=tk.DoubleVar(value=self.env.x)
+        self.manual_limit=tk.StringVar(value="200")
         self.yshift=tk.DoubleVar(value=0)
         self.status=tk.StringVar();self.metrics=tk.StringVar();self.trainstatus=tk.StringVar(value="No active training job")
         self.progress=tk.DoubleVar(value=0);self.selected={m:tk.BooleanVar(value=m=="act") for m in METHODS}
@@ -99,6 +101,7 @@ class Lab:
         self.render()
         root.protocol("WM_DELETE_WINDOW",self.close)
         root.after(25,self.tick)
+        if not smoke:root.after(400,self.initial_arrange)
 
     def _layout(self):
         r=self.root;r.title("EmbodiedForge | Experiment control")
@@ -110,7 +113,7 @@ class Lab:
         tools=ttk.Frame(r,padding=(10,0));tools.pack(fill="x")
         ttk.Button(tools,text="Open MuJoCo",command=self.open_native).pack(side="left",padx=2)
         ttk.Button(tools,text="Camera monitor",command=self.open_cameras).pack(side="left",padx=2)
-        ttk.Button(tools,text="Dock right",command=self.arrange).pack(side="left",padx=2)
+        ttk.Button(tools,text="Arrange",command=self.arrange).pack(side="left",padx=2)
         views=ttk.Frame(r,padding=(10,3));views.pack(fill="x")
         ttk.Label(views,text="Native view:",style="Muted.TLabel").pack(side="left")
         for label,mode in (("Orbit","orbit"),("Front","front"),("Top","overhead"),("Torso","torso_view")):
@@ -180,6 +183,9 @@ class Lab:
         ttk.Entry(line,textvariable=self.seed,width=9).pack(side="left")
         ttk.Button(line,text="Reset",command=self.reset).pack(side="right")
         self.slider(sim,"Playback speed",self.speed,.25,2)
+        limitrow=ttk.Frame(sim);limitrow.pack(fill="x",pady=3)
+        ttk.Label(limitrow,text="Manual episode step limit").pack(side="left")
+        ttk.Entry(limitrow,textvariable=self.manual_limit,width=8).pack(side="right")
         ttk.Separator(sim).pack(fill="x",pady=12)
         ttk.Label(sim,text="Experiment workflow",style="Section.TLabel").pack(anchor="w")
         ttk.Label(sim,text="1. Select a controller and reset.\n2. Press Run or Step and watch the simulation.\n3. Apply a new table height, then Run to test adaptation.\n4. Inspect Sensors or use Training for paired comparisons.",justify="left",wraplength=440).pack(anchor="w",pady=6)
@@ -235,14 +241,34 @@ class Lab:
         ttk.Scale(row,from_=lo,to=hi,variable=var).pack(fill="x",pady=(2,6))
         var.trace_add("write",lambda *_:value.configure(text=f"{var.get():.2f}"))
 
-    def arrange(self):
+    def initial_arrange(self):
+        if self.closed:return
+        self.camera_monitor.show()
+        self.arrange()
+        self.root.after(250,lambda:self.camera_monitor.update(self.obs) if not self.closed else None)
+
+    def arrange(self,retry=2):
+        if self.closed:return
         left,right=window_layout(self.root.winfo_screenwidth(),self.root.winfo_screenheight())
         self.root.geometry("%dx%d+%d+%d"%right)
+        w,h,x,y=left
+        if self.camera_monitor.window.state()!="withdrawn":
+            camera_h=max(220,int(h*.35))
+            self.camera_monitor.window.geometry("%dx%d+%d+%d"%(w,camera_h,x,y+h-camera_h))
+            left=(w,max(260,h-camera_h-45),x,y)
         self.root.lift()
-        self.log("Dashboard docked right; use Windows Snap or move the native MuJoCo window manually.")
+        try:placed=place_native_windows(left) if self.viewport.running() else False
+        except Exception:placed=False
+        if not placed and sys.platform=="win32" and retry:
+            self.root.after(250,lambda:self.arrange(retry-1))
+        elif not placed:
+            self.log("Native window positioning unavailable; use your OS window manager (Windows Snap: Win+Left).")
 
     def open_native(self):
-        try:self.viewport.show()
+        try:
+            was_running=self.viewport.running()
+            self.viewport.show()
+            if not was_running:self.root.after(300,self.arrange)
         except Exception as e:messagebox.showerror("MuJoCo viewer",str(e))
 
     def native_camera(self,mode):
@@ -250,6 +276,7 @@ class Lab:
 
     def open_cameras(self):
         self.camera_monitor.show();self.root.update_idletasks();self.camera_monitor.update(self.obs)
+        self.arrange()
 
     def task_preview(self):
         self.taskinfo.set(CATALOG[self.task.get()][1])
@@ -259,6 +286,8 @@ class Lab:
 
     def load_task(self):
         try:
+            seed=int(self.seed.get())
+            if seed<0 or not .60<=self.height.get()<=1.02:raise ValueError("Check seed and table height before loading a task")
             config=None
             if self.task.get()=="custom":
                 config=validate_props({name:(enabled.get(),x.get(),y.get()) for name,(enabled,x,y) in self.prop_config.items()})
@@ -302,15 +331,20 @@ class Lab:
             self.update_status();return
         if self.method.get()!="classical" and self.selected_model() is None:
             self.reason="Load or train selected model first";self.paused=True;self.render();return
-        self.reset()
+        self.reset(preserve=True)
 
     @guarded
-    def reset(self):
+    def reset(self,preserve=False):
         try:
-            seed=int(self.seed.get())
+            seed=self.active_seed if preserve else int(self.seed.get())
             if seed<0:raise ValueError("Seed must be nonnegative")
-            self.obs=self.env.reset(round(self.height.get(),3),seed)
-            self.x.set(self.env.x);self.yshift.set(0)
+            height=self.env.height if preserve else round(self.height.get(),3)
+            shift=self.active_shift if preserve else 0.
+            x=self.env.x if preserve else None
+            self.obs=self.env.reset(height,seed,x=x,yshift=shift)
+            self.active_seed=seed;self.active_shift=shift
+            self.seed.set(str(seed));self.height.set(height)
+            self.x.set(self.env.x);self.yshift.set(shift)
             self.errors={"Left":[],"Right":[]};self.steps=self.stable=0;self.last_action=np.zeros(14)
             self.choice="-";self.latency=0;self.paused=True;self.reason="Reset — press Run"
             model=self.selected_model()
@@ -327,7 +361,7 @@ class Lab:
             if seed<0:raise ValueError("Seed must be nonnegative")
             if not .60<=height<=1.02 or not .33<=x<=.48 or not -.10<=shift<=.10:
                 raise ValueError("Geometry is outside the slider bounds")
-            if self.env.task in ("push","clutter","custom"):
+            if self.env.task in ("push","clutter","custom") or seed!=self.active_seed:
                 self.obs=self.env.reset(height,seed,x=x,yshift=shift)
                 self.steps=0;self.errors={"Left":[],"Right":[]};self.last_action=np.zeros(14)
                 self.reason="Physical scene reset at new geometry"
@@ -337,6 +371,7 @@ class Lab:
                 self.env.ys=np.array([rng.uniform(.16,.21),rng.uniform(-.21,-.16)])+shift
                 self.env.set_height(height);self.obs=self.env.observe()
                 self.reason="Geometry changed — resume or reset"
+            self.active_seed=seed;self.active_shift=shift
             self.stable=0;self.choice="-";self.latency=0
             if self.env.contact():self.reason="Table intersects robot — change height or reset"
             self.render()
@@ -354,12 +389,21 @@ class Lab:
             self.reason="Task failure — reset or change geometry";self.update_status();return
         if self.env.task_done:
             self.reason="Task completed — reset or apply new geometry";self.update_status();return
+        try:
+            limit=int(self.manual_limit.get())
+            if limit<1:raise ValueError
+        except ValueError:
+            self.reason="Enter a positive integer step limit";self.update_status();return
+        if self.steps>=limit:
+            self.reason="Episode step limit reached — reset or increase limit";self.update_status();return
         self.obs=self.env.observe()
         if not self.obs["valid"]:
             self.reason="Vision invalid — inspect camera or reset";self.update_status();return
         self.paused=False;self.stable=0;self.reason="Running";self.update_status()
 
-    def pause(self):self.paused=True;self.reason="Paused";self.update_status()
+    def pause(self):
+        if not self.paused:self.reason="Paused"
+        self.paused=True;self.update_status()
 
     def step_once(self):
         self.run()
@@ -382,6 +426,7 @@ class Lab:
             if contact or self.env.failure:self.paused=True;self.reason="Stopped: "+(self.env.failure or "table contact")
             elif self.env.task_done:self.paused=True;self.reason="Success — change geometry or reset"
             elif not self.obs["valid"]:self.paused=True;self.reason="Stopped: vision invalid"
+            elif self.steps>=int(self.manual_limit.get()):self.paused=True;self.reason="Episode step limit reached"
             self.render(force=self.paused)
         except Exception as e:
             self.paused=True;self.reason="Simulation error: "+str(e);self.log(self.reason);self.update_status()
@@ -453,13 +498,17 @@ class Lab:
         for item in self.results.get_children():self.results.delete(item)
         for row in rows:
             self.results.insert("","end",values=(f"{row['height_m']:.2f}",row["method"],row["trials"],
-                f"{100*row['success_rate']:.1f}%",f"{row['mean_error_m']:.3f}",row["contacts"]))
+                f"{100*row['success_rate']:.1f}%",f"{row['mean_error_m']:.3f}" if "mean_error_m" in row else "—",row.get("contacts","—")))
         self.resultpath.configure(text=str(path))
 
     def open_summary(self):
         path=filedialog.askopenfilename(filetypes=[("JSON summary","*.json")])
         if path:
-            try:self.show_results(json.loads(Path(path).read_text()),path)
+            try:
+                rows=json.loads(Path(path).read_text())
+                if isinstance(rows,dict):rows=rows.get("results",[])
+                if not isinstance(rows,list):raise ValueError("Expected summary result rows")
+                self.show_results(rows,path)
             except Exception as e:messagebox.showerror("Invalid summary",str(e))
 
     def poll(self):
@@ -522,7 +571,10 @@ def main():
                 app.native_camera("torso_view")
                 app.native_camera("orbit")
                 app.step_once();assert app.steps==1 and app.paused
-                app.height.set(.85);app.apply();assert abs(app.env.height-.85)<1e-8
+                app.height.set(.85);app.x.set(.40);app.yshift.set(.02);app.apply();assert abs(app.env.height-.85)<1e-8
+                app.switch();assert abs(app.env.x-.40)<1e-8 and abs(app.active_shift-.02)<1e-8
+                app.manual_limit.set("0");app.run();assert app.paused and "positive integer" in app.reason
+                app.manual_limit.set("200")
                 app.seed.set("bad");app.apply();assert "not applied" in app.reason
                 app.seed.set("10000");app.reset()
                 app.method.set("act");app.switch();assert app.paused
