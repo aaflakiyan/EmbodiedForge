@@ -45,6 +45,8 @@ class AdaptiveEnv(G1Env):
         self.block_est=None;self.block_age=999;self.goal=np.array([.49,.18])
         self.shift=0.;self.target_x=.36;self.z_offset=0.
         self._planning=mujoco.MjData(self.model)
+        self._state_spec=mujoco.mjtState.mjSTATE_INTEGRATION
+        self._state=np.empty(mujoco.mj_stateSize(self.model,self._state_spec))
 
     def reset_task(self,task="reach",height=.8,seed=0):
         if task not in TASKS:raise ValueError("Unknown task")
@@ -194,7 +196,9 @@ class AdaptiveEnv(G1Env):
         simulator dynamics assumption, not an observation-only learned world model.
         """
         d=self._planning
-        mujoco.mj_copyData(d,self.model,self.data)
+        mujoco.mj_getState(self.model,self.data,self._state,self._state_spec)
+        mujoco.mj_setState(self.model,d,self._state,self._state_spec)
+        mujoco.mj_forward(self.model,d)
         limits=self.model.jnt_range[self.joints]
         d.ctrl[self.aids]=np.clip(d.qpos[self.qids]+np.clip(action,-MAX_DELTA,MAX_DELTA),limits[:,0],limits[:,1])
         collision=False
