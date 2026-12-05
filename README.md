@@ -1,5 +1,13 @@
 # EmbodiedForge
 
+**Recommended: [v2 live adaptation research console](docs/ADAPTIVE_V2.md)**
+
+```powershell
+python -m embodiedforge.workstation
+```
+
+The remaining sections document the earlier v1 benchmark/dashboard. Use the v2 console for dynamic retargeting, physical pushing, live training previews and predictive-controller ablations.
+
 Research on geometry-aware, proprioceptively grounded robot intelligence.
 
 ## Experiment 01: Unitree G1 spatial generalisation
