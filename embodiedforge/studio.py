@@ -211,7 +211,7 @@ class Studio(Console):
         self.update_ui()
 
     def end_manual(self):
-        self.paused=True;self.manual_mode=False;self.jog_remaining=0;self.recording=False
+        self.paused=True;self.manual_mode=False;self.jog_remaining=0;self.finish_record()
         self.manual_targets=None;self.tele_status.set("Autonomy available; press Run to resume.")
         self.update_ui()
 
@@ -239,19 +239,28 @@ class Studio(Console):
         self.demo_meta={"protocol":PROTOCOL,"plan":deepcopy(self.env.plan),"seed":int(self.env.seed),"height_m":self.env.height,"start_step":self.env.step_count}
         self.recording=True;self.tele_status.set("Recording manual task observations and actions")
 
-    def save_record(self):
+    def finish_record(self):
+        if self.recording:
+            self.demo_meta.update(success=bool(self.env.done and not self.env.failure),failure=self.env.failure,steps=len(self.demo_actions))
         self.recording=False
+
+    def save_record(self):
+        self.finish_record()
         if not self.demo_obs:
             self.tele_status.set("No recorded actions yet");return
         path=filedialog.asksaveasfilename(defaultextension=".npz",filetypes=[("Demonstration","*.npz")])
         if path:
-            meta=dict(self.demo_meta,success=bool(self.env.done and not self.env.failure),failure=self.env.failure,steps=len(self.demo_actions))
+            meta=dict(self.demo_meta)
             np.savez_compressed(path,observations=np.asarray(self.demo_obs,np.float32),actions=np.asarray(self.demo_actions,np.float32),metadata=json.dumps(meta))
             self.tele_status.set(f"Saved {len(self.demo_actions)} steps. Inspect success before using as training data.")
 
+    def apply_goal(self):
+        if self.worker:return
+        self.finish_record();super().apply_goal()
+
     def explore(self):
         if self.worker:return
-        self.manual_mode=False;self.manual_targets=None;self.recording=False
+        self.manual_mode=False;self.manual_targets=None;self.finish_record()
         with self.native.guard():
             ok=self.recovery.start(self.env,self.obs,"operator request")
             self.obs=self.env.obs
@@ -292,7 +301,8 @@ class Studio(Console):
     def available(self):return all(s not in LEARNED or s in self.models for s in self.active_config["sources"])
     def switch(self):
         if self.worker:return
-        self.end_manual();self.recovery=Recovery()
+        if self.manual_mode:self.end_manual()
+        self.recovery=Recovery()
         try:
             self.active_config=self.config_for(self.method.get())
             if not self.available():self.paused=True;self.reason="Train/load missing action sources first"
@@ -312,18 +322,38 @@ class Studio(Console):
             self.paused=True;self.errors={"Tracking":[]};self.timeline=[];self.details={"selected":"—","scores":[]}
             self.reason="Reset — press Run";self.event("Reset");self.update_ui()
         except Exception as e:self.fail(str(e))
-    def apply(self):
-        def change():
-            self.env.request_height(self.height.get()/100);return self.env.obs
-        self.intervention(change,"Table motion requested")
     def move_target(self):
+        self.finish_record()
         if self.env.task=="push":self.apply_goal()
         else:self.intervention(lambda:self.env.shift_targets(self.x.get()/100,self.shift.get()/100,self.z.get()/100),"Targets shifted")
     def retask(self):
-        self.end_manual();self.recovery=Recovery()
+        if self.worker:return
+        if self.manual_mode:self.end_manual()
+        self.recovery=Recovery()
         self.intervention(lambda:self.env.switch_plan(self.plan_for(self.task.get())),"Task switched live")
         self.goalx.set(self.env.goal[0]*100);self.goaly.set(self.env.goal[1]*100)
         self.x.set(0);self.shift.set(0);self.z.set(0)
+    def run(self):
+        if self.manual_mode:
+            self.tele_status.set("Use jog controls, or Return to autonomy and press Run.")
+            return
+        if self.recovery.active and not self.env.failure and not self.env.done:
+            self.paused=False;return
+        super().run()
+
+    def step(self):
+        if self.manual_mode:
+            self.tele_status.set("Use a jog button for manual motion.")
+            return
+        super().step()
+
+    def apply(self):
+        if self.recording:
+            self.finish_record();self.tele_status.set("Recording ended before geometry change.")
+        def change():
+            self.env.request_height(self.height.get()/100);return self.env.obs
+        self.intervention(change,"Table motion requested")
+
     def advance(self):
         try:
             with self.native.guard():
@@ -335,7 +365,7 @@ class Studio(Console):
                     else:
                         if self.auto_recovery.get() and (self.recovery.stall(self.env,self.obs) or (self.recovery.active and self.recovery.remaining<=0)):
                             if not self.recovery.start(self.env,self.obs,"stalled progress"):
-                                self.paused=True;self.reason=self.recovery.reason;self.update_ui();return
+                                self.paused=True;self.reason=self.recovery.reason;return
                             self.obs=self.env.obs;self.reason=self.recovery.reason
                         if self.recovery.active and self.recovery.remaining<=0:
                             self.paused=True;self.reason="Recovery attempt ended; inspect or try again";return
@@ -352,8 +382,8 @@ class Studio(Console):
                     if self.manual_mode:self.jog_remaining-=1
                 e=self.env.error()
             self.errors["Tracking"].append(e);self.errors["Tracking"]=self.errors["Tracking"][-300:]
-            if self.env.failure:self.paused=True;self.reason=self.env.failure
-            elif self.env.done:self.paused=True;self.reason="Task completed";self.recovery.active=False
+            if self.env.failure:self.paused=True;self.reason=self.env.failure;self.finish_record()
+            elif self.env.done:self.paused=True;self.reason="Task completed";self.recovery.active=False;self.finish_record()
             elif self.manual_mode and (self.jog_remaining<=0 or np.max(np.linalg.norm(self.obs["tips"]-self.manual_targets,axis=1))<.008):
                 self.paused=True;self.tele_status.set("Jog ended; select next movement")
             elif self.env.step_count>=600:self.paused=True;self.reason="Manual limit reached"
@@ -424,6 +454,16 @@ def main():
         def check():
             try:
                 app.step();assert app.env.step_count==1
+                app.take_manual();app.start_record();app.jog(2,1)
+                app.advance()
+                assert app.manual_mode and len(app.demo_actions)==1
+                app.end_manual();assert not app.manual_mode and not app.recording
+                app.reset();app.step()
+                app.show_camera();root.update_idletasks();app.monitor.camera.set("Overhead (policy)");app.update_camera()
+                assert app.monitor.last is not None
+                app.monitor.window.withdraw()
+                app.explore();assert app.recovery.attempts==1
+                app.reset();app.step()
                 q=app.env.data.qpos[app.env.qids].copy()
                 app.task.set("sort");app.retask();assert app.env.task=="push" and np.allclose(q,app.env.data.qpos[app.env.qids])
                 app.task.set("reach");app.reset()

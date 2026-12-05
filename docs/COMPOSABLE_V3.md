@@ -26,3 +26,13 @@ CLI:
 ```bash
 python -m embodiedforge.matrix_run --spec examples/suite-qualification.json --out runs/my-matrix
 ```
+
+## Guided teaching, recovery and camera inspection
+
+Use Quick start, right-click a labelled button, or focus it and press F1 for help. The Teleop tab offers bounded Cartesian jogging: select an arm, choose a 0.5–3 cm increment, press a direction button. W/S move world X, A/D world Y, R/F world Z while the tab has keyboard focus. Each command has a finite step budget, DLS and a short-horizon table-contact check. This is position jogging, not full 6-DOF haptic teleoperation. Start recording captures task observations and the applied joint increments; Save recording exports NPZ with metadata. These files are not automatically added to a training dataset. Record complete episodes starting from reset; do not use unsuccessful traces as successful expert demos.
+
+Explore / recover is explicit assisted execution. It keeps the goal, pose and clock, and tries up to three alternate approach profiles or a retreat/re-approach. Auto recovery detects stalled progress over 30 steps. It uses pose-aware predictive feedback, not online network optimisation or a learned exploration policy. Actual collision, fallen object, missing vision or exhausted attempts stop execution. Standard matrix controllers do not silently use this assistance.
+
+RGB-D opens an independent camera monitor: overhead policy sensor, torso and both wrist-mounted diagnostic cameras, and an external front view. AR guidance projects actual kinematic tips, current commanded subgoals, and the camera-estimated block-to-goal direction. It is an operator display, not an obstacle-free trajectory or a policy input. During worker preview only raw camera feedback is displayed.
+
+Table-motion changes are now applied before v3 prediction, and pushing re-enters a high approach while the table is moving. This changes the experimental protocol behaviour; rerun both baseline and assisted experiments before drawing comparisons. Checkpoints retain the same observation/action format, but new training is recommended.

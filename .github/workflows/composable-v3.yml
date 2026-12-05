@@ -7,6 +7,11 @@ on:
       - 'embodiedforge/plans.py'
       - 'embodiedforge/matrix_run.py'
       - 'tests/test_suite.py'
+      - 'tests/test_assist.py'
+      - 'embodiedforge/assist.py'
+      - 'embodiedforge/guidance.py'
+      - 'embodiedforge/studio_help.py'
+      - 'embodiedforge/science.py'
       - '.github/workflows/composable-v3.yml'
   workflow_dispatch:
 permissions:
@@ -29,7 +34,7 @@ jobs:
           python -m pip install -r requirements.txt
           python scripts/fetch_assets.py
       - name: Validate task schemas, state preservation and candidate control
-        run: python -m pytest -q tests/test_suite.py
+        run: python -m pytest -q tests/test_suite.py tests/test_assist.py
       - name: Verify native studio and real GUI training job
         run: timeout 150s xvfb-run -a -s '-screen 0 1920x1080x24' env MUJOCO_GL=glfw python -m embodiedforge.studio --smoke
       - name: Actual task-controller qualification

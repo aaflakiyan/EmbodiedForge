@@ -1,4 +1,4 @@
-"""Contextual Studio help; hover for a short instruction or right-click for details."""
+"""Contextual Studio help; right-click or focus and press F1 for instructions."""
 import tkinter as tk
 from tkinter import ttk,messagebox
 
@@ -48,9 +48,17 @@ def bind_help(root):
     def walk(w):
         try:
             label=str(w.cget("text"))
-            if label in HELP:
-                w.bind("<Button-3>",lambda e,t=label:messagebox.showinfo(t,HELP[t],parent=root),add="+")
-                w.bind("<F1>",lambda e,t=label:messagebox.showinfo(t,HELP[t],parent=root),add="+")
+            if label:
+                detail=HELP.get(label)
+                if detail is None and isinstance(w,ttk.Button):
+                    detail="Use this control in the current tab. See Quick start for the overall workflow."
+                if detail is None and isinstance(w,ttk.Radiobutton):
+                    detail="Select this option. Live tasks require Load / reset or Switch LIVE; controller selections apply immediately."
+                if detail is None and isinstance(w,ttk.Checkbutton):
+                    detail="Toggle this option for the current experiment. Review the surrounding section before running."
+                if detail:
+                    w.bind("<Button-3>",lambda e,t=label,d=detail:messagebox.showinfo(t,d,parent=root),add="+")
+                    w.bind("<F1>",lambda e,t=label,d=detail:(messagebox.showinfo(t,d,parent=root),"break")[1],add="+")
         except tk.TclError:pass
         for child in w.winfo_children():walk(child)
     walk(root)
