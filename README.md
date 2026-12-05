@@ -1,5 +1,8 @@
 # EmbodiedForge
 
+**Research experiment:** [Online physical adaptation](docs/FORCE_ADAPTATION.md) · `python -m embodiedforge.force_lab`
+
+
 **New physical manipulation lab:** [Guide](docs/CONTACT_LAB.md) · `python -m embodiedforge.contact_lab`
 
 

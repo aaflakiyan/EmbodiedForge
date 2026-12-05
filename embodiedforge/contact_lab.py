@@ -54,7 +54,7 @@ class Lab:
         for t,fn in (("Run",self.run),("Pause",self.pause),("Step",self.step),("Reset",self.reset)):
             ttk.Button(row,text=t,command=fn).pack(side="left",expand=True,fill="x",padx=2)
         row=ttk.Frame(p);row.pack(fill="x")
-        for t,fn in (("RGB-D",self.show_camera),("Arrange",self.arrange),("Help",self.help),("MuJoCo",self.open_native)):
+        for t,fn in (("RGB-D",self.show_camera),("Arrange",self.arrange),("Help",self.help),("MuJoCo",self.open_native),("Adaptation",self.open_adaptation)):
             ttk.Button(row,text=t,command=fn).pack(side="left",expand=True,fill="x")
         tabs=ttk.Notebook(self.root);tabs.pack(fill="both",expand=True,padx=8,pady=5)
         pages={n:ScrollPage(tabs) for n in ("Tasks","Train / compare","Results")}
@@ -95,6 +95,9 @@ class Lab:
         self.results=tk.Text(p,width=35,height=22,wrap="word");self.results.pack(fill="x")
         ttk.Button(p,text="Open saved results",command=self.open_results).pack(anchor="w")
 
+    def open_adaptation(self):
+        self.paused=True
+        subprocess.Popen([sys.executable,'-m','embodiedforge.force_lab'])
     def help(self):
         messagebox.showinfo("Contact lab quick start","1. Select a task, Load task (reset), select POSE and Run.\n2. RGB-D: inspect the actual camera and projected subgoals.\n3. Select other controllers; learned models need contact-v1 weights.\n4. Train / compare: choose training/test tasks separately. Training accepts successful expert episodes only.\n5. Results: inspect real completion, pad contact, lift and mechanism travel.\nTable height changes require reset in this lab. No live scene teleportation.",parent=self.root)
     def arrange(self):

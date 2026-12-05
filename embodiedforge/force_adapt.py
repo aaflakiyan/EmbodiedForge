@@ -47,6 +47,14 @@ class ForceEnv(ContactEnv):
         self.force_streak=0;self.peak_force=0.;self.contact_steps=0
         self.force_trace=[]
         return self.obs
+    def change_stiffness(self,value):
+        """Exogenous intervention, retaining arm state and regulator history."""
+        value=float(value)
+        if not 60<=value<=500:raise ValueError("Stiffness outside 60–500 N/m")
+        self.model.jnt_stiffness[self.model.joint("button_joint").id]=value
+        self.force_streak=0;self.done=False
+        self.events.append({"step":self.step_count,"event":"hidden_stiffness_change"})
+
     def force_step(self,reg):
         o=self.obs
         # Reuse the independently verified button approach before starting regulation.
