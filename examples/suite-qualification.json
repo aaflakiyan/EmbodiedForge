@@ -1,0 +1,76 @@
+{
+  "plans": [
+    {
+      "name": "Bimanual reach",
+      "stages": [
+        {
+          "kind": "reach",
+          "left": [
+            0.37,
+            0.18,
+            0.14
+          ],
+          "right": [
+            0.37,
+            -0.18,
+            0.14
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Physical block push",
+      "stages": [
+        {
+          "kind": "push",
+          "start": [
+            0.41,
+            0.18
+          ],
+          "goal": [
+            0.49,
+            0.18
+          ]
+        }
+      ]
+    }
+  ],
+  "controllers": {
+    "classical": {
+      "sources": [
+        "dls"
+      ],
+      "strategy": "direct",
+      "horizon": 1,
+      "guard": false
+    },
+    "pose": {
+      "sources": [
+        "pose"
+      ],
+      "strategy": "direct",
+      "horizon": 1,
+      "guard": false
+    },
+    "predictive": {
+      "sources": [
+        "pose"
+      ],
+      "strategy": "predict",
+      "horizon": 3,
+      "guard": true
+    }
+  },
+  "train_methods": [],
+  "heights": [
+    0.8
+  ],
+  "disturbances": [
+    "none",
+    "height"
+  ],
+  "steps": 180,
+  "trials": 1,
+  "demos": 2,
+  "epochs": 5
+}
