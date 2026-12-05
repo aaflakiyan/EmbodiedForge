@@ -106,6 +106,7 @@ class Mentor:
         self.practice=[];self.evaluation=[];self.episodes=[];self.assistance=[];self.info={};self.obs=None
         self.pool=ThreadPoolExecutor(max_workers=1);self.future=None;self.cycle=0
         self.train_seed=0;self.height=.8;self.manual_target=None;self.jog_steps=0
+        self.auto_retry_remaining=1
     def start(self,text,height=.8):
         if self.stage!="idle":raise ValueError("Start a new session for another task")
         self.contract=compile_task(text);self.height=float(height);self.task=self.contract["task"]
@@ -115,14 +116,14 @@ class Mentor:
         self.seed=int(seed);self.profile=int(profile);self.method=method;self.stage=stage
         self.env.profile=PROFILES[profile];self.env.manual_grip=None
         self.obs=self.env.reset_task(self.task,self.height,seed)
-        self.trace=[];self.ss=[];self.aa=[];self.nn=[];self.sources=[];self.phase_steps=0
+        self.trace=[];self.ss=[];self.aa=[];self.nn=[];self.sources=[];self.grips=[];self.phase_steps=0
         self.manual_target=None;self.jog_steps=0
         self.message=f"{stage}: {self.method} / {self.env.profile['name']} / seed {seed}"
     def begin_practice(self):
         i=len(self.practice)
         # Failure-specific retry: placement failure requests object-centric feedback.
         p=0 if i==0 else 3 if self.practice[-1]["phase"] in ("carry","lower","release") else i%3
-        m="pose" if i%3!=2 else "predictive"
+        m="hybrid" if self.model is not None and i%2==0 else "pose" if i%3!=2 else "predictive"
         self.begin(self.train_seed,p,m,"practice");self.train_seed+=1
     def finish_episode(self,reason):
         e=self.env;ok=bool(e.done and not e.failure)
@@ -135,7 +136,7 @@ class Mentor:
         np.savez_compressed(self.out/filename,states=np.asarray(self.ss,np.float32).reshape(-1,59),
                             actions=np.asarray(self.aa,np.float32).reshape(-1,14),
                             next_states=np.asarray(self.nn,np.float32).reshape(-1,59),
-                            sources=np.asarray(self.sources,dtype=str),metadata=json.dumps(row))
+                            sources=np.asarray(self.sources,dtype=str),grip_commands=np.asarray(self.grips,np.float32).reshape(-1,2),metadata=json.dumps(row))
         row["data"]=filename;row["trace"]=self.trace
         row["human_steps"]=sum(s=="human" for s in self.sources)
         if group=="practice":
@@ -171,7 +172,11 @@ class Mentor:
                 self.model.save(self.out/"qualified.pt");self.save()
             else:
                 bad=next((r for r in rows if r["method"]=="hybrid" and not r["success"]),rows[-1])
-                self.request_help(bad["diagnosis"])
+                if self.auto_retry_remaining and len(self.practice)<28:
+                    self.auto_retry_remaining-=1;self.cycle+=1;self.attempts=len(self.practice)+2
+                    self.assistance.append(dict(phase=bad["phase"],reason="Automatic additional practice after evaluation",hint=bad["diagnosis"]["hint"]))
+                    self.begin_practice();self.save()
+                else:self.request_help(bad["diagnosis"])
     def poll_fit(self):
         if self.stage!="learning" or not self.future.done():return
         try:self.model=self.future.result()
@@ -181,9 +186,14 @@ class Mentor:
         before=state(self.env,self.obs);self.info=info
         if info["blocked"]:
             self.env.failure=info["selected"];return
+        command_grip=self.obs["grip"].copy()
         self.obs,_=self.env.step_task(a)
+        # Verify stable supported placement and actual release rather than a transient goal crossing.
+        if self.env.done and self.env.task not in ("button","drawer"):
+            stable=all(np.linalg.norm(self.env.data.qvel[self.env.free_v[n]:self.env.free_v[n]+3])<.06 for n in set(self.env.objects.values()))
+            if not stable or any(self.obs["contact"][i] for i in self.env.active):self.env.done=False
         after=state(self.env,self.obs)
-        self.ss.append(before);self.aa.append(np.asarray(a,np.float32));self.nn.append(after);self.sources.append(source)
+        self.ss.append(before);self.aa.append(np.asarray(a,np.float32));self.nn.append(after);self.sources.append(source);self.grips.append(command_grip)
         self.trace.append(dict(step=self.env.step_count,phase=self.env.phase,source=source,selected=info["selected"],
             force_n=self.obs["force"].tolist(),contact=self.obs["contact"].tolist(),error_m=np.linalg.norm(self.obs["tips"]-self.obs["targets"],axis=1).tolist(),
             scores=info["scores"]))
@@ -233,7 +243,7 @@ class Mentor:
         if self.stage!="human":raise ValueError("Take human control first")
         t=self.manual_target.copy();t[arm,axis]+=float(cm)/100
         if not np.isfinite(t).all() or np.any(np.abs(t-self.obs["tips"])>.12):raise ValueError("Target too far from current hands")
-        if not .10<=t[arm,0]<=.70 or abs(t[arm,1])>.45 or not self.env.height+.025<=t[arm,2]<=1.40:raise ValueError("Jog outside bounded workspace")
+        if not -.20<=t[arm,0]<=.70 or abs(t[arm,1])>.45 or not .35<=t[arm,2]<=1.40:raise ValueError("Jog outside bounded workspace")
         self.manual_target=t;self.jog_steps=10
     def resume_practice(self):
         if self.stage!="human":raise ValueError("Not in human correction")
@@ -253,6 +263,7 @@ class Mentor:
             capability=getattr(self,"capability",None),practice=self.practice,evaluation=self.evaluation,
             help_request=getattr(self,"help_request",None),assistance=self.assistance,
             model_validation=self.model.validation if self.model is not None else None,
+            current_step=self.env.step_count,remaining_auto_retries=self.auto_retry_remaining,
             verification=getattr(self,"verification",None))
         (self.out/"session.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     def close(self):
