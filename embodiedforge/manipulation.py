@@ -85,7 +85,7 @@ class ContactEnv(G1Env):
     def reset_task(self,task="pick_left",height=.80,seed=0):
         if task not in TASKS or not .70<=height<=.94:raise ValueError("Unknown task or height")
         self.task=task;self.height=float(height);self.seed=int(seed);self.step_count=0;self.done=False;self.failure=""
-        self.phase="approach";self.phase_steps=0;self.events=[];self.contact_seen=np.zeros(2,bool)
+        self.phase="clearance" if task in ("pick_left","pick_right","dual_pick","tray") else "approach";self.phase_steps=0;self.events=[];self.contact_seen=np.zeros(2,bool)
         self.lifted=np.zeros(2,bool);self.dual_lift=False;self.max_press=0.;self.max_drawer=0.;self.grip=np.zeros(2)
         self.park=None;self.start={};self.last_targets=None;self.missing=0
         self.active=(0,1) if task in ("dual_pick","tray") else (1,) if task=="pick_right" else (0,)
@@ -138,10 +138,13 @@ class ContactEnv(G1Env):
                 t[0]=[p[0],p[1],top+RAD+(.075 if self.phase=="approach" else -.023)]
             else:
                 p=self.data.geom_xpos[self.model.geom("drawer_handle").id].copy()
-                t[0]=p+[-RAD-.015-(.06 if self.phase=="pull" else .035 if self.phase=="approach" else 0),0,0]
+                t[0]=p+[-RAD-.015-(.06 if self.phase=="pull" else .035 if self.phase in ("approach","release") else 0),0,.045 if self.phase=="release" else 0]
                 if self.phase in ("engage","pull"):grip[0]=1.
             return t,grip
         for i,n in self.objects.items():
+            if self.phase=="clearance":
+                t[i]=[.18,.18 if i==0 else -.18,self.height+.20]
+                continue
             p=self.position(n)
             off=np.array([0,.085 if i==0 else -.085,0]) if self.task=="tray" else np.zeros(3)
             half=.018 if self.task=="tray" else .025
@@ -168,6 +171,7 @@ class ContactEnv(G1Env):
 
     def pose_action(self,obs):
         # Downward tool axis for top pickup; horizontal forward for drawer handle.
+        if self.phase=="clearance":return classical(self,obs)
         J=self.jacobian();error=(obs["targets"]-obs["tips"]).ravel()
         blocks=[J];errors=[error]
         for i in self.active:
@@ -231,13 +235,14 @@ class ContactEnv(G1Env):
             if self.phase=="approach" and close:self.transition("engage")
             elif self.phase=="engage" and o["contact"][0]:self.transition("pull")
             elif self.phase=="pull" and self.max_drawer>=.055 and self.contact_seen[0]:self.transition("release")
-            elif self.phase=="release" and self.phase_steps>=8:self.done=float(self.data.qpos[self.drawer_id])>=.05
+            elif self.phase=="release" and self.phase_steps>=8:self.done=bool(float(self.data.qpos[self.drawer_id])>=.05 and not o["contact"][0])
         else:
             for i,n in self.objects.items():
                 self.lifted[i]|=self.position(n)[2]-self.start[n][2]>.045 and self.contact_seen[i]
             if self.task=="tray":
                 self.dual_lift|=bool(np.all(o["contact"]) and self.position("tray")[2]-self.start["tray"][2]>.045)
-            if self.phase=="approach" and close:self.transition("engage")
+            if self.phase=="clearance" and close:self.transition("approach")
+            elif self.phase=="approach" and close:self.transition("engage")
             elif self.phase=="engage" and all(o["contact"][i] for i in self.active):self.transition("lift")
             elif self.phase=="lift" and all(self.lifted[i] for i in self.active) and (self.task!="tray" or self.dual_lift):self.transition("carry")
             elif self.phase=="carry" and close:self.transition("lower")
