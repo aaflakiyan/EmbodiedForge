@@ -211,7 +211,7 @@ def run(args):
         else:
             for path in args.checkpoints:
                 method,model=load_model(path); models[method]=model
-            if not models: raise ValueError("Provide at least one checkpoint")
+            if not models: emit("info",message="No checkpoints supplied: evaluating classical expert only")
         if not args.evaluate: return
         # Use one held-out seed per scenario for all methods. Hybrid uses chosen learned base.
         hybrid_base=args.hybrid_base if args.hybrid_base in models else None

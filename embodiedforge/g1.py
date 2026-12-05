@@ -11,7 +11,7 @@ JOINTS = ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow",
 MAX_DELTA = .08
 RATE = 20
 
-def make_model(path=MODEL):
+def make_model(path=MODEL, scene_builder=None):
     path = Path(path).resolve()
     if not path.is_file():
         raise FileNotFoundError("Run python scripts/fetch_assets.py first: " + str(path))
@@ -40,12 +40,14 @@ def make_model(path=MODEL):
         body = ET.SubElement(world, "body", name=side+"_target", mocap="true")
         ET.SubElement(body, "geom", name=side+"_marker", type="sphere", size=".018",
                       rgba=color, contype="0", conaffinity="0")
+    if scene_builder is not None:
+        scene_builder(root, world, table)
     model = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
     return model, stand
 
 class G1Env:
-    def __init__(self, path=MODEL, size=192):
-        self.model, self.stand = make_model(path)
+    def __init__(self, path=MODEL, size=192, scene_builder=None):
+        self.model, self.stand = make_model(path, scene_builder)
         self.data = mujoco.MjData(self.model)
         self.size = size
         self.renderer = mujoco.Renderer(self.model, height=size, width=size)
@@ -56,6 +58,13 @@ class G1Env:
         self.aids = [self.model.actuator(side+"_"+name+"_joint").id for side in SIDES for name in JOINTS]
         self.sites = [self.model.site(side+"_tip").id for side in SIDES]
         self.table_geom = self.model.geom("tabletop").id
+        pelvis_id = self.model.body("pelvis").id
+        robot_bodies = {pelvis_id}
+        for i in range(1, self.model.nbody):
+            if int(self.model.body_parentid[i]) in robot_bodies:
+                robot_bodies.add(i)
+        self.robot_geoms = {i for i in range(self.model.ngeom)
+                            if int(self.model.geom_bodyid[i]) in robot_bodies}
         self.mocap = {name: self.model.body(name).mocapid[0] for name in
                       ("table", "left_target", "right_target")}
         self.substeps = round(1 / (RATE * self.model.opt.timestep))
@@ -79,7 +88,7 @@ class G1Env:
     def reset(self, height=.80, seed=0):
         rng = np.random.default_rng(seed)
         mujoco.mj_resetData(self.model, self.data)
-        self.data.qpos[:] = self.stand
+        self.data.qpos[:len(self.stand)] = self.stand
         self.data.ctrl[:] = self.stand
         self.x = float(rng.uniform(.35, .39))
         self.ys = np.array([rng.uniform(.16, .21), rng.uniform(-.21, -.16)])
@@ -152,9 +161,12 @@ class G1Env:
 
     def contact(self):
         for c in self.data.contact[:self.data.ncon]:
-            if self.table_geom in (c.geom1,c.geom2):
+            if (c.geom1 == self.table_geom and c.geom2 in self.robot_geoms) or (c.geom2 == self.table_geom and c.geom1 in self.robot_geoms):
                 return True
         return False
+
+    def after_substep(self):
+        pass
 
     def step(self, action):
         action=np.asarray(action,dtype=float)
@@ -168,6 +180,7 @@ class G1Env:
         for _ in range(self.substeps):
             mujoco.mj_step(self.model,self.data)
             touched |= self.contact()
+            self.after_substep()
         if not np.isfinite(self.data.qpos).all():
             raise RuntimeError("Nonfinite physics state")
         return self.observe(), touched
