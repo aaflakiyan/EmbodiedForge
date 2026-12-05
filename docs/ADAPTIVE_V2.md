@@ -39,3 +39,5 @@ python -m embodiedforge.adaptive_run --out runs/my-experiment --task reach --dem
 ```
 
 See Actions → Adaptive v2 research qualification for raw evidence. The original dashboard and benchmark remain available for compatibility; v2 checkpoints are intentionally marked incompatible with v1. No physical-task success or improvement is claimed until measured.
+
+The Evidence tab can open a standalone visual report (`report.html`) with measured error curves, intervention markers and success/contact/recovery counts. Per-step action-selection scores are retained in `trials.jsonl`.

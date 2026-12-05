@@ -1,5 +1,6 @@
 """Versioned, matched-seed adaptation experiment with live training previews."""
 import argparse,json,csv,time
+from .evidence import write_report
 from pathlib import Path
 from collections import Counter
 import numpy as np
@@ -17,7 +18,7 @@ def snapshot(env,stage):
 def rollout(env,task,height,seed,method,model,steps,disturbance="none",preview=False,tag=""):
     obs=env.reset_task(task,height,seed)
     if model is not None and hasattr(model,"reset_rng"):model.reset_rng(seed)
-    states=[];actions=[];errors=[];choices=Counter();lat=[];collision=False;changed=False
+    states=[];actions=[];trace=[];choices=Counter();lat=[];collision=False;changed=False
     recovery_step=None;event_step=max(1,steps//3)
     for i in range(steps):
         if disturbance!="none" and i==event_step:
@@ -33,7 +34,8 @@ def rollout(env,task,height,seed,method,model,steps,disturbance="none",preview=F
         lat.append((time.perf_counter()-t)*1000)
         states.append(obs["features"]);actions.append(action);choices[info["selected"]]+=1
         obs,contact=env.step_task(action);collision|=contact
-        errors.append(env.error())
+        trace.append({'step':i+1,'time_s':float(env.data.time),'task':env.task,'phase':env.stage,'error_m':env.error(),
+                      'selected':info['selected'],'vision_valid':bool(obs['valid']),'table_contact':bool(contact),'candidate_scores':info['scores']})
         if changed and env.done and recovery_step is None:recovery_step=i-event_step+1
         if preview and (i%5==0 or env.done or env.failure):snapshot(env,tag)
         if collision:break
@@ -42,7 +44,7 @@ def rollout(env,task,height,seed,method,model,steps,disturbance="none",preview=F
             "success":int(env.done and not env.failure and (disturbance=="none" or changed)),
             "error_m":env.error(),"table_contact":int(collision),"steps":len(actions),
             "recovery_steps":recovery_step,"p95_ms":float(np.percentile(lat,95)) if lat else None,
-            "choices":dict(choices),"failure":env.failure,"events":env.events}
+            "choices":dict(choices),"failure":env.failure,"events":env.events,"trace":trace}
     return result,(np.asarray(states,np.float32).reshape(-1,47),np.asarray(actions,np.float32).reshape(-1,14))
 
 def main():
@@ -102,7 +104,7 @@ def main():
                         row,_=rollout(env,a.task,h,10000+i,method,model,a.steps,shift,a.preview,tag)
                         rows.append(row)
                         with (a.out/"trials.jsonl").open("a") as f:f.write(json.dumps(row)+"\n")
-                        emit("trial",done=len(rows),total=total,**row)
+                        emit("trial",done=len(rows),total=total,**{k:v for k,v in row.items() if k!="trace"})
         summaries=[]
         for h in a.heights:
             for shift in a.disturbances:
@@ -114,6 +116,7 @@ def main():
                         "contacts":sum(r["table_contact"] for r in group),"interventions":sum(r["intervention_applied"] for r in group),
                         "mean_recovery_steps":float(np.mean(recovered)) if recovered else None})
         (a.out/"summary.json").write_text(json.dumps(summaries,indent=2))
+        write_report(a.out,rows,summaries,cfg)
         emit("summary",rows=summaries,path=str(a.out.resolve()))
     finally:env.close()
 if __name__=="__main__":main()

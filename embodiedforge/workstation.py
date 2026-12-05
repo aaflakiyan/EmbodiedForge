@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+import webbrowser
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import numpy as np
@@ -188,7 +189,9 @@ class Console:
         for k,l,w in (("h","Height",58),("shift","Change",72),("method","Policy",80),("ok","Success",65),("err","Err m",60),("recovery","Recover",68)):
             self.result.heading(k,text=l);self.result.column(k,width=w,anchor="center")
         self.result.pack(fill="x")
+        self.report_path=None
         self.resultpath=ttk.Label(evidence,text="No results yet",wraplength=460);self.resultpath.pack(anchor="w",pady=5)
+        ttk.Button(evidence,text="Open visual evidence report",command=self.open_report).pack(anchor="w",pady=4)
         ttk.Button(evidence,text="Open saved summary",command=self.open_results).pack(anchor="w")
         ttk.Label(evidence,text="Recovery is time after a scheduled intervention (20 Hz simulation); unsuccessful recoveries are not included in the mean. Inspect raw trials for contact and missing interventions.",wraplength=460,style="Muted.TLabel").pack(anchor="w",pady=6)
         logs=self.pages["Logs"].body
@@ -397,7 +400,12 @@ class Console:
             recover=d["mean_recovery_steps"]
             self.result.insert("","end",values=(f"{d['height_m']:.2f}",d["disturbance"],d["method"],
                 f"{d['successes']}/{d['n']}",f"{d['mean_error_m']:.3f}","—" if recover is None else f"{recover/20:.2f}s"))
+        p=Path(path)
+        self.report_path=(p if p.is_dir() else p.parent)/"report.html"
         self.resultpath.configure(text=str(path))
+    def open_report(self):
+        if self.report_path and self.report_path.is_file():webbrowser.open(self.report_path.resolve().as_uri())
+        else:messagebox.showinfo("Evidence","Run an evaluation or load a saved v2 summary first.")
     def open_results(self):
         p=filedialog.askopenfilename(filetypes=[("v2 summary","*.json")])
         if p:
