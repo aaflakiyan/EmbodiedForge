@@ -69,7 +69,7 @@ def rollout(env,plan,height,seed,name,config,models,steps,disturbance="none",pre
     result=dict(protocol=PROTOCOL,task=plan["name"],method=name,height_m=height,seed=seed,disturbance=disturbance,
         success=int(env.done and not env.failure and (disturbance=="none" or changed)),
         error_m=env.error(),table_contact=int(contact),intervention_applied=changed,
-        completed=env.completed,stages=len(plan["stages"]),height_reached=env.requested_height is None,
+        completed=env.completed,stages=len(plan["stages"]),height_reached=bool(disturbance=="height" and changed and env.requested_height is None),
         blocked=blocked,recovery_steps=recovery,steps=len(actions),p95_ms=float(np.percentile(lat,95)) if lat else None,
         choices=dict(choices),failure=env.failure,events=env.events,trace=trace,actual_plan=actual_plan)
     return result,(np.asarray(states,np.float32).reshape(-1,47),np.asarray(actions,np.float32).reshape(-1,14))
