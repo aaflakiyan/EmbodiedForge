@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from embodiedforge.plans import PRESETS,CONTROLLERS,validate_plan,validate_controller
+from embodiedforge.plans import PRESETS,CONTROLLERS,validate_plan,validate_controller,randomise_plan
 from embodiedforge.suite import SuiteEnv,choose_action
 
 def test_task_and_controller_schema():
@@ -29,3 +29,9 @@ def test_suite_live_changes_and_combinations():
         obs=env.shift_targets(.01,0,0)
         assert obs["valid"]
     finally:env.close()
+
+def test_seeded_task_variation():
+    p=PRESETS["compose"]
+    assert randomise_plan(p,42)==randomise_plan(p,42)
+    assert randomise_plan(p,42)!=randomise_plan(p,43)
+    assert randomise_plan(p,42,0)==validate_plan(p)

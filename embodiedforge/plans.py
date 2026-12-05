@@ -59,3 +59,17 @@ def validate_controller(config):
     if type(h)!=int or not 1<=h<=4 or type(guard)!=bool:raise ValueError("Lookahead must be 1–4 control steps")
     if strategy!="predict" and guard:raise ValueError("Contact rejection requires predictive selection")
     return {"sources":sources,"strategy":strategy,"horizon":h,"guard":guard}
+
+def randomise_plan(plan,seed,jitter=.008):
+    p=validate_plan(plan);rng=np.random.default_rng(seed)
+    jitter=float(jitter)
+    if not 0<=jitter<=.025:raise ValueError("Jitter must be 0–.025 m")
+    offset=rng.uniform(-jitter,jitter,3)
+    for stage in p["stages"]:
+        if stage["kind"]=="reach":
+            stage["left"]=np.clip(np.array(stage["left"])+offset,[.33,.10,.10],[.47,.30,.30]).tolist()
+            stage["right"]=np.clip(np.array(stage["right"])+offset,[.33,-.30,.10],[.47,-.10,.30]).tolist()
+        else:
+            stage["start"]=np.clip(np.array(stage["start"])+offset[:2],[.39,.12],[.46,.24]).tolist()
+            stage["goal"]=np.clip(np.array(stage["goal"])+offset[:2],[.40,.10],[.58,.28]).tolist()
+    return validate_plan(p)

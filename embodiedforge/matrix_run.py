@@ -4,7 +4,7 @@ from pathlib import Path
 from collections import Counter
 import numpy as np
 import torch
-from .plans import PROTOCOL, PRESETS, CONTROLLERS, LEARNED, validate_plan, validate_controller
+from .plans import PROTOCOL, PRESETS, CONTROLLERS, LEARNED, validate_plan, validate_controller, randomise_plan
 from .suite import SuiteEnv, choose_action
 from .lab import train_model, save_model, load_model
 from .evidence import write_report
@@ -24,19 +24,22 @@ def validate_spec(s):
     if not heights or any(not .70<=h<=.94 for h in heights+[train_height]):raise ValueError("Height range 70–94 cm")
     shifts=list(dict.fromkeys(s.get("disturbances",["none","height","target"])))
     if not shifts or any(v not in ("none","height","target") for v in shifts):raise ValueError("Unknown disturbance")
+    jitter=float(s.get("jitter",.008))
+    if not 0<=jitter<=.025:raise ValueError("Jitter must be 0–.025 m")
     nums={k:int(s.get(k,v)) for k,v in {"demos":5,"epochs":10,"steps":200,"trials":2,"seed":0}.items()}
     if min(nums[k] for k in ("demos","epochs","steps","trials"))<1 or not 0<=nums["seed"]<10000:raise ValueError("Invalid experiment counts or seed")
     if nums["seed"]+nums["demos"]*max(1,len(train_plans))>10000:raise ValueError("Training seeds must precede evaluation seeds")
     return dict(plans=plans,controllers=controllers,train_methods=methods,train_plans=train_plans,heights=heights,train_height=train_height,
-        disturbances=shifts,**nums,allow_incomplete=bool(s.get("allow_incomplete",False)),checkpoints=list(s.get("checkpoints",[])),protocol=PROTOCOL)
+        disturbances=shifts,jitter=jitter,**nums,allow_incomplete=bool(s.get("allow_incomplete",False)),checkpoints=list(s.get("checkpoints",[])),protocol=PROTOCOL)
 
 def frame(env,tag):
     emit("frame",stage=tag,qpos=env.data.qpos.tolist(),qvel=env.data.qvel.tolist(),ctrl=env.data.ctrl.tolist(),
          mocap=env.data.mocap_pos.tolist(),time=float(env.data.time),height=env.height,
          task=env.plan["name"],phase=f"{env.index+1}/{len(env.plan['stages'])} {env.stage}",error=env.error())
 
-def rollout(env,plan,height,seed,name,config,models,steps,disturbance="none",preview=False,tag=""):
-    obs=env.reset_plan(plan,height,seed)
+def rollout(env,plan,height,seed,name,config,models,steps,disturbance="none",preview=False,tag="",jitter=.008):
+    actual_plan=randomise_plan(plan,seed,jitter)
+    obs=env.reset_plan(actual_plan,height,seed)
     for m in models.values():
         if hasattr(m,"reset_rng"):m.reset_rng(seed)
     states=[];actions=[];trace=[];lat=[];choices=Counter();contact=False;blocked=False;changed=False
@@ -68,7 +71,7 @@ def rollout(env,plan,height,seed,name,config,models,steps,disturbance="none",pre
         error_m=env.error(),table_contact=int(contact),intervention_applied=changed,
         completed=env.completed,stages=len(plan["stages"]),height_reached=env.requested_height is None,
         blocked=blocked,recovery_steps=recovery,steps=len(actions),p95_ms=float(np.percentile(lat,95)) if lat else None,
-        choices=dict(choices),failure=env.failure,events=env.events,trace=trace)
+        choices=dict(choices),failure=env.failure,events=env.events,trace=trace,actual_plan=actual_plan)
     return result,(np.asarray(states,np.float32).reshape(-1,47),np.asarray(actions,np.float32).reshape(-1,14))
 
 def run(spec,out,preview=False):
@@ -84,7 +87,7 @@ def run(spec,out,preview=False):
             episodes=[];expert=[];n=0;total=s["demos"]*len(s["train_plans"])
             for p in s["train_plans"]:
                 for i in range(s["demos"]):
-                    row,ep=rollout(env,p,s["train_height"],s["seed"]+n,"pose",CONTROLLERS["pose"],{},s["steps"],preview=preview,tag=f"Expert {n+1}/{total}: {p['name']}")
+                    row,ep=rollout(env,p,s["train_height"],s["seed"]+n,"pose",CONTROLLERS["pose"],{},s["steps"],preview=preview,tag=f"Expert {n+1}/{total}: {p['name']}",jitter=s["jitter"])
                     n+=1;expert.append(row)
                     if len(ep[0]) and (row["success"] or s["allow_incomplete"]):episodes.append(ep)
                     emit("demo",done=n,total=total,accepted=len(episodes),successes=sum(r["success"] for r in expert),task=p["name"],error=row["error_m"])
@@ -109,7 +112,7 @@ def run(spec,out,preview=False):
                 for change in s["disturbances"]:
                     for i in range(s["trials"]):
                         for name,c in s["controllers"].items():
-                            row,_=rollout(env,p,h,10000+i,name,c,models,s["steps"],change,preview,f"{name} / {p['name']} / {change}")
+                            row,_=rollout(env,p,h,10000+i,name,c,models,s["steps"],change,preview,f"{name} / {p['name']} / {change}",jitter=s["jitter"])
                             rows.append(row)
                             with (out/"trials.jsonl").open("a") as f:f.write(json.dumps(row)+"\n")
                             emit("trial",done=len(rows),total=total,**{k:v for k,v in row.items() if k!="trace"})

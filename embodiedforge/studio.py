@@ -45,7 +45,7 @@ class Studio(Console):
         self.matrix_tasks={k:tk.BooleanVar(value=k=="reach") for k in (*PRESETS,"custom")}
         self.matrix_methods={k:tk.BooleanVar(value=k in ("classical","pose","predictive","act","hybrid")) for k in (*CONTROLLERS,"custom")}
         self.selected={m:tk.BooleanVar(value=m=="act") for m in LEARNED}
-        self.params={k:tk.StringVar(value=v) for k,v in {"demos":"5","epochs":"10","steps":"200","trials":"1","height":"0.80","heights":"0.80","disturbances":"none,target"}.items()}
+        self.params={k:tk.StringVar(value=v) for k,v in {"demos":"5","epochs":"10","steps":"200","trials":"1","height":"0.80","heights":"0.80","disturbances":"none,target","jitter":"0.008"}.items()}
         self.report_path=None;self._layout();self.update_ui()
         root.protocol("WM_DELETE_WINDOW",self.close)
         if not smoke:root.after(500,self.arrange)
@@ -275,7 +275,7 @@ class Studio(Console):
             spec=validate_spec(dict(plans=[self.plan_for(k) for k,v in self.matrix_tasks.items() if v.get()],
                 train_plans=[self.plan_for(k) for k,v in self.training_tasks.items() if v.get()],controllers=cs,
                 train_methods=methods,checkpoints=list(self.paths.values()),heights=[float(x) for x in p["heights"].split(",")],
-                train_height=float(p["height"]),disturbances=[x.strip() for x in p["disturbances"].split(",")],
+                train_height=float(p["height"]),jitter=float(p["jitter"]),disturbances=[x.strip() for x in p["disturbances"].split(",")],
                 allow_incomplete=self.allow_incomplete.get(),**{k:int(p[k]) for k in ("demos","epochs","steps","trials")}))
             if methods and not spec["train_plans"]:raise ValueError("Select training tasks")
             stamp=datetime.now().strftime("%Y%m%d-%H%M%S-%f")
