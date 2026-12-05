@@ -1,0 +1,38 @@
+name: G1 MuJoCo validation
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  physics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      MUJOCO_GL: osmesa
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install headless OpenGL
+        run: sudo apt-get update && sudo apt-get install -y libosmesa6 libgl1
+      - name: Install CPU PyTorch and MuJoCo
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+          python -c "import mujoco; print('MuJoCo', mujoco.__version__)"
+      - name: Download pinned Unitree G1 assets
+        run: python scripts/fetch_assets.py
+      - name: Validate physics and ACT
+        run: python -m pytest -q
+      - name: Matched-seed integration smoke benchmark
+        run: python -m embodiedforge.benchmark --demos 2 --epochs 1 --trials 1 --steps 12 --heights .75 .80 .85 --out runs/ci
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g1-validation
+          path: runs/ci/
+          if-no-files-found: warn
