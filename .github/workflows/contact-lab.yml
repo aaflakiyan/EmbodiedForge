@@ -29,6 +29,8 @@ jobs:
           python scripts/fetch_assets.py
       - name: Check every physical scene
         run: python -m pytest -q tests/test_manipulation.py
+      - name: Verify contact lab GUI and cameras
+        run: timeout 120s xvfb-run -a -s '-screen 0 1920x1080x24' env MUJOCO_GL=glfw python -m embodiedforge.contact_lab --smoke
       - name: Run six physical tasks
         run: python -m embodiedforge.contact_bench --out runs/contact-qualification --steps 240
       - uses: actions/upload-artifact@v4

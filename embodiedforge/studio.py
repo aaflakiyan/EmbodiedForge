@@ -76,6 +76,7 @@ class Studio(Console):
         self.pages={k:ScrollPage(tabs) for k in ("Live","Teleop","Tasks","Combine","Train / test","Evidence","Logs")}
         for k,p in self.pages.items():tabs.add(p,text=k)
         ttk.Button(head,text="Quick start",command=self.quick_help).pack(anchor="w",pady=3)
+        ttk.Button(head,text="Contact manipulation lab",command=self.open_contact_lab).pack(anchor="w",pady=3)
         p=self.pages["Live"].body
         ttk.Label(p,text="1. Select a task",style="Section.TLabel").pack(anchor="w")
         for key in (*PRESETS,"custom"):
@@ -194,6 +195,10 @@ class Studio(Console):
         ttk.Button(p,text="Open saved summary",command=self.open_results).pack(anchor="w")
         self.logtext=tk.Text(self.pages["Logs"].body,width=35,height=25,wrap="word",bg="#142231",fg="#e2e8f0");self.logtext.pack(fill="x")
         ttk.Label(r,text="Simulation only · fixed pelvis · wrist pushers · v3",padding=(8,3),style="Muted.TLabel").pack(fill="x")
+
+    def open_contact_lab(self):
+        self.paused=True
+        subprocess.Popen([sys.executable,'-m','embodiedforge.contact_lab'])
 
     def quick_help(self):
         messagebox.showinfo("EmbodiedForge quick start",GUIDE,parent=self.root)

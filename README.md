@@ -1,5 +1,8 @@
 # EmbodiedForge
 
+**New physical manipulation lab:** [Guide](docs/CONTACT_LAB.md) · `python -m embodiedforge.contact_lab`
+
+
 **Newest: [Composable experiment studio (v3)](docs/COMPOSABLE_V3.md)** — launch with `python -m embodiedforge.studio`.
 
 **Recommended: [v2 live adaptation research console](docs/ADAPTIVE_V2.md)**
