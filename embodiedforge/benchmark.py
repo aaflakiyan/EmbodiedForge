@@ -98,9 +98,8 @@ def main():
         obs=env.reset(.80,10000)
         np.savez_compressed(args.out/"camera_example.npz",rgb=obs["rgb"],depth=obs["depth"],q=obs["q"],dq=obs["dq"])
         if args.view:
-            from mujoco import viewer as mjviewer
-            with mjviewer.launch_passive(env.model,env.data) as viewer:
-                rollout(env,args.view_height,10000,args.view,model,args.steps,viewer)
+            from .interactive import launch
+            launch(env,args.view_height,10000,args.view,model)
     finally:
         env.close()
 

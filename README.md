@@ -21,7 +21,7 @@ All methods receive the same sensor information, action limits, physics timestep
 Python 3.11 recommended. On Linux headless, install OSMesa (Ubuntu: sudo apt-get install libosmesa6 libgl1), then set MUJOCO_GL=osmesa. For desktop use the default GLFW backend instead. Windows PowerShell uses the standard virtual environment activation command.
 
 ```bash
-git clone https://github.com/aaflakiyan/EmbodiedForge.git
+git clone -b research/g1-height-benchmark https://github.com/aaflakiyan/EmbodiedForge.git
 cd EmbodiedForge
 python -m venv .venv
 # activate the virtual environment for your OS
@@ -31,12 +31,35 @@ python -m pytest -q
 python -m embodiedforge.benchmark --demos 40 --epochs 20 --trials 10
 ```
 
-For a quick desktop viewer after activation (on macOS use mjpython instead of python for the viewer):
-```bash
-python -m embodiedforge.benchmark --demos 2 --epochs 1 --trials 1 --steps 80 --heights .80 --view classical --view-height .85
+## Interactive desktop simulation (no training required)
+
+On Windows PowerShell, after installing dependencies and fetching assets:
+
+```powershell
+python -m embodiedforge.interactive
 ```
 
-Change table height with --view-height or the benchmark height list; the environment also exposes set_height(height). The viewer prints live joint positions, velocities and errors to the terminal during the rollout. On headless systems omit --view.
+The simulation window opens directly and stays open until you close it, including after success or table contact. Focus the viewer window for keyboard controls:
+
+| Key | Action |
+|---|---|
+| 1 | Classical controller |
+| 2 | ACT (requires checkpoint) |
+| 3 | Hybrid (requires checkpoint) |
+| [ / ] | Lower / raise desk 5 cm, pause to inspect |
+| P | Pause or resume |
+| R | Reset at current height |
+| V | Toggle overhead camera / free overview |
+
+Switching controller resets to the same seed and current height. Height changes preserve the current pose and pause; resume to test adaptation, or reset if the desk intersects the robot. Terminal displays live joint states, tracking validity, errors and hybrid choice. The camera view is not a separate RGB-D dashboard.
+
+To start with a different height or a saved learned policy:
+
+```bash
+python -m embodiedforge.interactive --height .85 --method hybrid --checkpoint runs/g1/act.pt
+```
+
+If you have already run a benchmark, the default checkpoint is loaded automatically. Otherwise the classical controller works without training. On macOS use mjpython for the interactive command. Use the default desktop GLFW backend (unset MUJOCO_GL if previously set to osmesa). The legacy benchmark --view option now also launches the persistent interactive viewer, but only after benchmarking. On headless systems omit --view and do not launch interactive mode.
 
 Output: runs/g1/trials.csv, summary.json, expert_trials.json, expert_data.npz, act.pt and camera_example.npz (RGB, depth, q, dq). Inference timing excludes sensor rendering and controller execution. Training and test seeds are disjoint. The default benchmark is exploratory, not adequately powered for a definitive comparison.
 
