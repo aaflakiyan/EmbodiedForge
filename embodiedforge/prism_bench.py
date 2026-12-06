@@ -6,6 +6,7 @@ import torch
 from .mentor import MentorEnv
 from .prism import load_approved,Trial,train,limits,Policy
 from .skills import phases
+from .prism_methods import COMPARE
 
 class FastEnv(MentorEnv):
     """State-based policy: omit expensive image rendering, retain physical dynamics."""
@@ -18,7 +19,8 @@ def collect(t):
     t.result["wall_seconds"]=time.perf_counter()-start
     return t.result
 
-def run(folder,out,source=None,scope=None,height=None,variations=5,epochs=40,trials=3,steps=1000):
+def run(folder,out,source=None,scope=None,height=None,variations=5,epochs=40,trials=3,steps=1000,methods=COMPARE):
+    if not methods or not set(methods)<=set(COMPARE):raise ValueError("Invalid comparison methods")
     task,rs=load_approved(folder)
     if not rs:raise ValueError("No approved demonstrations")
     if source is None:source=rs[-1]["source"]
@@ -47,16 +49,16 @@ def run(folder,out,source=None,scope=None,height=None,variations=5,epochs=40,tri
                 generated.extend(r for r in t.generated if scope is None or r["phase"]==scope)
         for i,r in enumerate(generated):
             np.savez_compressed(out/f"variation-{i:03d}.npz",states=r["s"],actions=r["a"],next_states=r["next"],phase=r["phase"],seed=r["seed"],height=r["height"])
-        lo,hi=limits(e);start=time.perf_counter();d=train(rs+generated,lo,hi,epochs);d["task"]=task;policy=Policy(d)
+        lo,hi=limits(e);start=time.perf_counter();d=train(rs+generated,lo,hi,epochs,extra_methods=tuple(m for m in methods if m in ("nearest","bc","transformer","diffusion")));d["task"]=task;policy=Policy(d)
         torch.save(d,out/"prism.pt")
         provenance=dict(task=task,scope=scope,source=source,approved_segments=len(rs),generated_segments=len(generated),
             training_wall_seconds=time.perf_counter()-start,epochs=epochs,
             phases={p:{k:r[k] for k in ("loss","steps","human_steps","approved_segments","generated_segments")} for p,r in d["bank"].items()})
         (out/"training.json").write_text(json.dumps(provenance,indent=2))
         for i in range(trials):
-            for method in ("pose","relative","chunk","hybrid"):
-                record(Trial(e,task,rs,method,20000+i,height,steps,scope,policy,source if method in ("relative","hybrid") else None),"evaluation")
-        results={m:dict(successes=sum(r["success"] for r in rows if r["group"]=="evaluation" and r["method"]==m),trials=trials) for m in ("pose","relative","chunk","hybrid")}
+            for method in methods:
+                record(Trial(e,task,rs,method,20000+i,height,steps,scope,policy,source if method in ("relative","hybrid","adaptive") else None),"evaluation")
+        results={m:dict(successes=sum(r["success"] for r in rows if r["group"]=="evaluation" and r["method"]==m),trials=trials) for m in methods}
         (out/"summary.json").write_text(json.dumps(results,indent=2))
         return results
     finally:e.close()
@@ -65,5 +67,6 @@ def main():
     p=argparse.ArgumentParser();p.add_argument("--session",required=True);p.add_argument("--out",required=True)
     p.add_argument("--source");p.add_argument("--scope");p.add_argument("--height",type=float)
     p.add_argument("--variations",type=int,default=5);p.add_argument("--epochs",type=int,default=40);p.add_argument("--trials",type=int,default=3);p.add_argument("--steps",type=int,default=1000)
-    a=p.parse_args();print(run(a.session,a.out,a.source,a.scope,a.height,a.variations,a.epochs,a.trials,a.steps))
+    p.add_argument("--methods",nargs="+",choices=COMPARE,default=COMPARE)
+    a=p.parse_args();print(run(a.session,a.out,a.source,a.scope,a.height,a.variations,a.epochs,a.trials,a.steps,a.methods))
 if __name__=="__main__":main()

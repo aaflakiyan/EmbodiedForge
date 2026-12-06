@@ -8,6 +8,7 @@ from tkinter import ttk,messagebox,filedialog
 import numpy as np
 import torch
 from .prism import load_approved,Trial,train,limits,Policy
+from .prism_methods import METHODS,COMPARE
 from .mentor import MentorEnv
 from .skills import phases
 from .native import NativeViewport
@@ -26,7 +27,8 @@ class Workbench:
         root.title("EmbodiedForge | PRISM learning");style_ui(root,1.);root.geometry("660x840")
         self.source=tk.StringVar(value=self.records[-1]["source"]);self.scope=tk.StringVar(value=self.records[-1]["phase"])
         self.seed=tk.StringVar();self.height=tk.StringVar();self.epochs=tk.StringVar(value="40");self.n=tk.StringVar(value="5");self.steps=tk.StringVar(value="1000")
-        self.status=tk.StringVar(value="Ready");self.method=tk.StringVar(value="recorded");self.detail=tk.StringVar()
+        self.status=tk.StringVar(value="Ready");self.method=tk.StringVar(value="adaptive");self.detail=tk.StringVar()
+        self.method_label=tk.StringVar(value=METHODS["adaptive"]);self.compare_flags={k:tk.BooleanVar(value=True) for k in COMPARE}
         p=ScrollPage(root);p.pack(fill="both",expand=True,padx=10,pady=8);p=p.body
         ttk.Label(p,text="PRISM | Learn from me",style="Title.TLabel").pack(anchor="w")
         ttk.Label(p,text="Approved human data → physical replay → verified variations → arm and finger learning",wraplength=570).pack(anchor="w")
@@ -44,7 +46,13 @@ class Workbench:
         row=ttk.Frame(p);row.pack(fill="x")
         for method,label in (("chunk","4. Play learned"),("hybrid","Play hybrid"),("relative","Object-relative"),("pose","Classical")):
             ttk.Button(row,text=label,command=lambda m=method:self.run(m)).pack(side="left",expand=True,fill="x")
-        ttk.Button(p,text="Compare on same fresh seed",command=self.compare).pack(fill="x",pady=3)
+        ttk.Label(p,text="Choose any controller — same task, same data").pack(anchor="w")
+        ttk.Combobox(p,textvariable=self.method_label,values=tuple(METHODS.values()),state="readonly").pack(fill="x")
+        ttk.Button(p,text="Run selected controller",command=lambda:self.run(next(k for k,v in METHODS.items() if v==self.method_label.get()))).pack(fill="x",pady=3)
+        group=ttk.LabelFrame(p,text="Include in matched comparison");group.pack(fill="x",pady=3)
+        for i,k in enumerate(COMPARE):
+            ttk.Checkbutton(group,text=METHODS[k],variable=self.compare_flags[k]).grid(row=i//2,column=i%2,sticky="w",padx=3)
+        ttk.Button(p,text="Compare selected on same fresh seed",command=self.compare).pack(fill="x",pady=3)
         ttk.Button(p,text="Automatic practice → train → compare",command=self.automatic,style="Accent.TButton").pack(fill="x",pady=5)
         row=ttk.Frame(p);row.pack(fill="x")
         for label,fn in (("Pause",self.pause),("Continue",self.resume),("Step",self.step),("Stop batch",self.stop),("RGB-D",self.show_camera)):
@@ -68,7 +76,7 @@ class Workbench:
         return height,seed,steps,scope
     def begin(self,method,seed,height,steps,scope,source,augment=False):
         if self.future:raise ValueError("Training in progress")
-        if method in ("chunk","hybrid") and not self.policy:raise ValueError("Train first")
+        if method in ("chunk","hybrid","bc","nearest","transformer","diffusion") and not self.policy:raise ValueError("Train first")
         with self.native.guard():self.trial=Trial(self.env,self.task,self.records,method,seed,height,steps,scope,self.policy,source)
         self.obs=self.trial.o;self.augmenting=augment;self.running=True
     def load(self):
@@ -86,7 +94,7 @@ class Workbench:
     def run(self,method):
         try:
             h,s,n,p=self.config();self.jobs=[];self.auto=False
-            self.begin(method,s,h,n,p,self.source.get() if method in ("recorded","relative","hybrid") else None)
+            self.begin(method,s,h,n,p,self.source.get() if method in ("recorded","relative","hybrid","adaptive") else None)
         except Exception as e:messagebox.showerror("Run",str(e))
     def augment(self,automatic=False):
         try:
@@ -103,7 +111,9 @@ class Workbench:
         try:
             h,s,n,p=self.config()
             if not self.policy:raise ValueError("Train first")
-            self.jobs=[(m,self.eval_seed,h,n,p,self.source.get() if m in ("relative","hybrid") else None,False) for m in ("pose","relative","chunk","hybrid")]
+            selected=[m for m in COMPARE if self.compare_flags[m].get()]
+            if not selected:raise ValueError("Select at least one controller")
+            self.jobs=[(m,self.eval_seed,h,n,p,self.source.get() if m in ("relative","hybrid","adaptive") else None,False) for m in selected]
             self.eval_seed+=1
             self.next_job()
         except Exception as e:messagebox.showerror("Compare",str(e))
@@ -119,7 +129,8 @@ class Workbench:
             if not 1<=epochs<=300:raise ValueError("Choose 1–300 epochs")
             self.stop();self.auto=bool(automatic);lo,hi=limits(self.env)
             data=list(self.records)+list(self.generated)
-            self.future=self.pool.submit(train,data,lo,hi,epochs,0,lambda p,i,n,l:setattr(self,"progress",f"{p} | epoch {i}/{n} | loss {l:.5f}"))
+            extra=tuple(k for k in ("nearest","bc","transformer","diffusion") if self.compare_flags[k].get() or self.method_label.get()==METHODS[k])
+            self.future=self.pool.submit(train,data,lo,hi,epochs,0,lambda p,i,n,l:setattr(self,"progress",f"{p} | epoch {i}/{n} | loss {l:.5f}"),extra)
         except Exception as e:messagebox.showerror("Training",str(e))
     def pause(self):self.running=False
     def resume(self):
@@ -146,7 +157,7 @@ class Workbench:
         self.data_label.configure(text=f"Approved phases: {len(self.records)} | human intervals: {sum(int(r['human'].sum()) for r in self.records)} | verified generated phases: {len(self.generated)}")
         if self.future:self.status.set("TRAINING | "+self.progress)
         elif self.trial:self.status.set(f"{self.trial.method} | {self.env.phase} | {self.env.step_count} steps | "+(self.trial.result["reason"] if self.trial.done else "running" if self.running else "paused"))
-        self.detail.set("Trained phases: "+(", ".join(self.policy.nets) if self.policy else "none")+" | Evidence: "+str(self.out))
+        self.detail.set("Trained phases: "+(", ".join(self.policy.nets) if self.policy else "none")+" | Evidence: "+str(self.out)+(("\nSelected action: "+self.trial.trace[-1]["selected"]) if self.trial and self.trial.trace else ""))
         self.camera()
     def tick(self):
         if self.closed:return
