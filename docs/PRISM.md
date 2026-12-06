@@ -13,3 +13,9 @@ Old approved recordings are supported (finger targets already recorded), but exa
 PRISM uses privileged simulation state and scripted task success gates. Finger targets are learned as actual absolute joint position motor targets; arm commands are bounded joint increments. Compare at held-out seeds to assess learning rather than training loss. Checkpoint reload is supported. Automatic practice → train → compare runs one bounded batch; no parallel rollouts or automatic persistent learning loop yet.
 
 After approving a demonstration, choose Accept and open PRISM learning to go directly to the new workbench. Use Automatic practice → train → compare to run the bounded sequence, or choose each step individually. Training metadata counts human control intervals and separate approved/generated segments per phase. Whole recorded replay requires a single complete approved episode; select an individual skill for partial recordings.
+
+## Faster headless state-based experiments
+
+`python -m embodiedforge.prism_bench --session runs/mentor/YOUR-SESSION --out runs/prism-benchmark --scope clearance --variations 10 --epochs 40 --trials 5`
+
+Omit --scope for a full task. This entry point skips camera rendering because PRISM v1 does not consume pixels. It retains all physical integration, contacts and finger control. The output includes separate reproduction/augmentation/evaluation trials and wall-clock times. Use --height 0.80 if your older recording has no saved table height. The CI fixture is real clearance experience, not a successful grasp; its evaluation measures that phase only.

@@ -20,7 +20,7 @@ class Workbench:
         self.root=root;self.session=Path(session);self.task,self.records=load_approved(session)
         if not self.records:raise ValueError("No approved completed phases. Accept a human demonstration in Teacher first.")
         self.env=MentorEnv();self.out=self.session/"prism"/datetime.now().strftime("%Y%m%d-%H%M%S-%f");self.out.mkdir(parents=True)
-        self.policy=None;self.generated=[];self.results=[];self.trial=None;self.jobs=[];self.running=False;self.closed=False;self.auto=False
+        self.policy=None;self.generated=[];self.results=[];self.trial=None;self.jobs=[];self.running=False;self.closed=False;self.auto=False;self.variation_seed=1000;self.eval_seed=20000
         self.pool=ThreadPoolExecutor(max_workers=1);self.future=None;self.progress="";self.obs=self.env.reset_task(self.task,.8,0)
         self.native=NativeViewport(self.env);self.monitor=GuidanceMonitor(root,self.env,self.camera)
         root.title("EmbodiedForge | PRISM learning");style_ui(root,1.);root.geometry("660x840")
@@ -94,14 +94,17 @@ class Workbench:
             h,s,n,p=self.config();k=int(self.n.get())
             if not 1<=k<=50:raise ValueError("Choose 1–50 variations")
             # Separate training variation seeds from fresh evaluation seeds.
-            self.jobs=[("relative",1000+i,float(np.clip(h+(.0,.01,-.01,.02,-.02)[i%5],.70,.94)),n,p,self.source.get(),True) for i in range(k)]
+            self.jobs=[("relative",self.variation_seed+i,float(np.clip(h+(.0,.01,-.01,.02,-.02)[i%5],.70,.94)),n,p,self.source.get(),True) for i in range(k)]
+            if self.variation_seed+k>=10000:raise ValueError("Augmentation seed budget exhausted")
+            self.variation_seed+=k
             self.next_job()
         except Exception as e:self.auto=False;messagebox.showerror("Practice",str(e))
     def compare(self):
         try:
             h,s,n,p=self.config()
             if not self.policy:raise ValueError("Train first")
-            self.jobs=[(m,20000+s%10000,h,n,p,self.source.get() if m in ("relative","hybrid") else None,False) for m in ("pose","relative","chunk","hybrid")]
+            self.jobs=[(m,self.eval_seed,h,n,p,self.source.get() if m in ("relative","hybrid") else None,False) for m in ("pose","relative","chunk","hybrid")]
+            self.eval_seed+=1
             self.next_job()
         except Exception as e:messagebox.showerror("Compare",str(e))
     def next_job(self):
