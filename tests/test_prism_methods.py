@@ -55,3 +55,25 @@ def test_domains_are_real_and_restored():
         e.reset_task("pick_left",.8,2)
         assert np.isclose(e.model.geom_friction[gid,0],fr) and np.allclose(e.position("orange"),p,atol=.006)
     finally:e.close()
+
+def test_no_demo_adaptive_and_probe_physics():
+    from embodiedforge.prism_methods import probes
+    e=FastEnv()
+    try:
+        t=Trial(e,"pick_left",[],"adaptive",20000,.8,80,"clearance")
+        while not t.done:t.step()
+        assert t.result["phase_reached"] and t.result["selected_actions"]
+        # This test asserts controller execution, not successful grasping.
+        assert all(row["method"]=="adaptive" for row in t.trace)
+        o=e.reset_task("pick_left",.8,0)
+        for _ in range(80):
+            o,_=e.step_task(e.pose_action(o))
+            if e.phase!="clearance":break
+        assert e.phase=="approach"
+        q=e.data.qpos.copy();clock=e.data.time
+        a=np.r_[e.pose_action(o),e.finger_targets(o["grip"]).ravel()]
+        pp=probes(e,o,a)
+        assert pp and all(x.shape==(28,) for _,x in pp)
+        lo,hi=limits(e);choose(e,o,pp,lo,hi,explore=True)
+        assert np.array_equal(q,e.data.qpos) and e.data.time==clock
+    finally:e.close()

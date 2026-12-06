@@ -134,7 +134,7 @@ class Baselines:
             if i:y=y+beta[i].sqrt()*torch.randn(y.shape,generator=generator)
         return y[0].clamp(-1,1).numpy()
 
-def choose(env,o,candidates,lo,hi,reference_target=None):
+def choose(env,o,candidates,lo,hi,reference_target=None,reference_rotation=None,explore=False):
     """Short-horizon exact MuJoCo prediction, not learned world-model inference."""
     from .assist import with_targets
     records=[];actions=[]
@@ -145,9 +145,15 @@ def choose(env,o,candidates,lo,hi,reference_target=None):
             a=np.clip(a,lo,hi)
             env.manual_fingers=a[14:].reshape(2,7).copy()
             p=env.predict_candidate(a[:14],obs,2)
-            # At grasp/transport, prefer actual opposing contact in the predicted state.
+            # Rank the measured physical prediction, not the policy label.
             forces,secure=env.finger_contacts(env._copy)
             active=list(env.active)
+            if env.phase in ("approach","engage","close"):
+                err=obs["targets"][active]-env._copy.site_xpos[np.asarray(env.sites)[active]]
+                p["score"]=float(np.sum(err*err))+.001*float(np.sum(a[:14]**2))
+                if reference_rotation is not None:
+                    rot=env._copy.site_xmat[np.asarray(env.sites)[active]].reshape(len(active),3,3)
+                    p["score"]+=.002*float(np.sum((rot-reference_rotation[active])**2))
             if env.phase in ("close","lift","carry","lower","pull"):
                 p["score"]+=.008*sum(not secure[i] for i in active)
             if env.phase in ("release","retreat"):
@@ -158,4 +164,45 @@ def choose(env,o,candidates,lo,hi,reference_target=None):
     allowed=[i for i,r in enumerate(records) if not r["contact"]]
     if not allowed:return None,"all candidates predict table contact",records
     i=min(allowed,key=lambda j:records[j]["score"])
+    probes=[j for j in allowed if records[j]["name"].startswith("probe ")]
+    if explore and probes:
+        j=min(probes,key=lambda j:records[j]["score"])
+        if records[j]["score"]<=records[i]["score"]+.0009:i=j
     return actions[i],records[i]["name"],records
+
+def progress_error(env,o):
+    """Physical phase progress proxy; smaller is better, measured at control rate."""
+    active=list(env.active)
+    err=float(np.max(np.linalg.norm(o["tips"][active]-o["targets"][active],axis=1)))
+    if env.phase in ("close","lift","carry","lower","pull"):
+        err+=.04*sum(not o["secure_grasp"][i] for i in active)
+    if env.phase=="lift":
+        err+=max(max(0.,.045-(env.position(n)[2]-env.start[n][2])) for n in env.objects.values())
+    if env.phase=="release":err+=.001*float(o["finger_force"][active].sum())
+    if env.phase=="press":err+=max(0.,.016-float(env.data.qpos[env.button_id]))
+    if env.phase=="pull":err+=max(0.,.055-float(env.data.qpos[env.drawer_id]))
+    return err
+
+def probes(env,o,base,ref=None):
+    """Local bounded alternatives; all candidates are subsequently physics-checked."""
+    from .assist import with_targets
+    active=list(env.active)
+    if env.phase not in ("approach","engage","close","lift","carry","lower","pull","press"):return []
+    fingers=(ref if ref is not None else base)[14:].copy()
+    result=[]
+    rot=env.data.site_xmat[env.sites].reshape(2,3,3).copy()
+    for axis,sign in ((1,-1),(1,1),(2,1),(0,-1)):
+        target=o["tips"].copy();target[active,axis]+=.012*sign
+        obs=with_targets(o,target);obs["orientation"]=rot;obs["orientation_arms"]=env.active
+        result.append((f"probe translation {axis}:{sign}",np.r_[env.pose_action(obs),fingers]))
+    for sign in (-1,1):
+        theta=np.deg2rad(12*sign);R=np.array([[np.cos(theta),0,np.sin(theta)],[0,1,0],[-np.sin(theta),0,np.cos(theta)]])
+        want=rot.copy()
+        for i in active:want[i]=R@want[i]
+        obs=with_targets(o,o["tips"].copy());obs["orientation"]=want;obs["orientation_arms"]=env.active
+        result.append((f"probe pitch {sign}",np.r_[env.pose_action(obs),fingers]))
+    if env.phase=="close":
+        open_fingers=env.finger_targets(np.zeros(2)).ravel()
+        result.append(("probe partial closure",np.r_[np.zeros(14),.8*fingers+.2*open_fingers]))
+        result.append(("probe close from measured pose",np.r_[np.zeros(14),fingers]))
+    return result

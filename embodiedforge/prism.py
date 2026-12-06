@@ -11,7 +11,7 @@ from .mentor_models import state
 from .g1 import MAX_DELTA
 from .mentor import MentorEnv,PROFILES
 from .assist import with_targets
-from .prism_methods import METHODS,COMPARE,LEARNED,Baselines,train_baselines,choose
+from .prism_methods import METHODS,COMPARE,LEARNED,Baselines,train_baselines,choose,progress_error,probes
 import time
 from .prism_domains import scenario
 
@@ -148,7 +148,7 @@ class Trial:
         self.policy=policy;self.done=False;self.result=None;self.trace=[];self.generated=[];self.segment=[];self.index=0;self.r=None;self.offset=None;self.queue=[];self.reached=False
         self.source=source;self.generator=torch.Generator().manual_seed(int(seed));self.inference=[];self.ref_index=0
         pool=[r for r in records if source is None or r["source"]==source]
-        if not pool:raise ValueError("No approved records")
+        if not pool and method not in ("pose","adaptive"):raise ValueError("No approved records")
         if method=="recorded" and scope is None and (source is None or not all(r["full"] for r in pool)):
             raise ValueError("Exact whole-task replay requires one approved complete recording. Select a phase instead.")
         self.pool=pool
@@ -164,7 +164,7 @@ class Trial:
         if self.done:return
         e=self.env;p=e.phase;o=self.o
         if p!=self.phase:
-            self.phase=p;self.index=0;self.ref_index=0;self.queue=[];self.segment=[]
+            self.phase=p;self.index=0;self.ref_index=0;self.queue=[];self.segment=[];self.best_progress=float("inf");self.stalled=0
             if p==self.scope:self.reached=True
             choices=[r for r in self.pool if r["phase"]==p]
             # Human-corrected segment preferred; exact replay chooses a single source.
@@ -175,13 +175,14 @@ class Trial:
         if prefix:method="recorded" if self.method=="recorded" and self.r is not None else "pose"
         selected=method
         lo,hi=limits(e)
-        base=np.concatenate([e.pose_action(o),e.finger_targets(o["grip"]).ravel()])
-        ref=None;target=None
-        if self.r is not None:
+        base=np.concatenate([e.pose_action(o),e.finger_targets(o["grip"]).ravel()]) if method in ("pose","adaptive") else None
+        ref=None;target=None;reference_rotation=None
+        if self.r is not None and method in ("relative","hybrid","adaptive"):
             j=min(self.ref_index,len(self.r["a"])-1)
             terminal=self.ref_index>=len(self.r["a"])
             ref=reference(self.r,e,o,j,self.offset,True,terminal)
             target=self.r["next"][j,28:34].reshape(2,3)+self.offset
+            if self.r["rotation"] is not None:reference_rotation=self.r["rotation"][j]
         if method=="recorded":
             if self.r is None or self.index>=len(self.r["a"]):self.finish("Recorded phase exhausted without verified transition");return
             a=self.r["a"][self.index].copy()
@@ -203,7 +204,15 @@ class Trial:
                 if self.policy is not None and self.policy.baselines.available(p,"nearest"):
                     pred=self.policy.baselines.propose(p,"nearest",features(state(e,o)),self.generator)[0]
                     candidates.append(("retrieval",lo+(pred+1)*.5*(hi-lo)))
-            a,selected,scores=choose(e,o,candidates,lo,hi,target if p in ("engage","close") else None)
+            progress=progress_error(e,o)
+            if progress<self.best_progress-.001:self.best_progress=progress;self.stalled=0
+            else:self.stalled+=1
+            searching=self.stalled>=12 and p!="clearance"
+            if searching:candidates+=probes(e,o,base,ref)
+            a,selected,scores=choose(e,o,candidates,lo,hi,target if p in ("engage","close") else None,reference_rotation,searching)
+            if a is None and not searching and p!="clearance":
+                alternatives=probes(e,o,base,ref)
+                if alternatives:a,selected,scores=choose(e,o,alternatives,lo,hi,target if p in ("engage","close") else None,reference_rotation,True)
             if a is None:
                 self.inference.append(time.perf_counter()-clock)
                 self.trace.append(dict(step=e.step_count,phase=p,next_phase=p,method=method,selected=selected,scores=scores,prefix=prefix,contact=False,blocked=True,finger_force_n=o["finger_force"].tolist()))
@@ -232,7 +241,7 @@ class Trial:
             target=self.r["next"][j,28:34].reshape(2,3)+self.offset
             if self.ref_index<len(self.r["a"]) and (np.max(np.linalg.norm(self.o["tips"][list(e.active)]-target[list(e.active)],axis=1))<.025 or self.index>2*(self.ref_index+1)):
                 self.ref_index+=1
-        self.trace.append(dict(step=e.step_count,phase=p,next_phase=e.phase,method=method,selected=selected,scores=scores,prefix=prefix,contact=bool(hit),finger_force_n=self.o["finger_force"].tolist(),finger_motor_targets=e.data.ctrl[e.hand_a].ravel().tolist()))
+        self.trace.append(dict(step=e.step_count,phase=p,next_phase=e.phase,method=method,selected=selected,scores=scores,prefix=prefix,stalled_intervals=self.stalled if method=="adaptive" else None,contact=bool(hit),finger_force_n=self.o["finger_force"].tolist(),finger_motor_targets=e.data.ctrl[e.hand_a].ravel().tolist()))
         self.segment.append((before,a.copy(),after))
         completed=bool(not hit and not e.failure and (e.done or e.phase!=p) and (p!="release" or not np.any(self.o["finger_force"]>.04)))
         if completed:
