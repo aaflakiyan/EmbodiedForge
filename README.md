@@ -1,5 +1,8 @@
 # EmbodiedForge
 
+**PRISM learning workbench:** [Guide](docs/PRISM.md) — train from approved human recordings, including articulated fingers.
+
+
 **Articulated hand upgrade:** [Real finger-contact grasping](docs/ARTICULATED_HANDS.md). The Autonomous Teacher and Contact Lab now use G1's three-finger hands, not adhesion pads. Old learned checkpoints are incompatible.
 
 

@@ -124,7 +124,7 @@ class Mentor:
         self.seed=int(seed);self.profile=int(profile);self.method=method;self.stage=stage
         self.env.profile=PROFILES[profile];self.env.manual_grip=None
         self.obs=self.env.reset_task(self.task,self.height,seed)
-        self.trace=[];self.ss=[];self.aa=[];self.nn=[];self.sources=[];self.grips=[];self.finger_commands=[];self.phase_steps=0
+        self.trace=[];self.ss=[];self.aa=[];self.nn=[];self.sources=[];self.grips=[];self.finger_commands=[];self.next_hand_rotation=[];self.phase_steps=0
         self.manual_target=None;self.manual_rotation=None;self.jog_steps=0
         self.info={};self.human_attempt=False;self.manual_mode="assisted";self.manual_arm=0;self.manual_joint_target=None;self.manual_contacts=0;self.manual_events=[]
         self.manual_command="translate";self.manual_deadline=self.steps;self.episode_deadline=self.steps
@@ -140,7 +140,7 @@ class Mentor:
     def weak_phase(self):return bottleneck(self.task,self.skill_records)
     def finish_episode(self,reason):
         e=self.env;physical_ok=bool(e.done and not e.failure);ok=bool(physical_ok and self.manual_contacts==0)
-        row=dict(cycle=self.cycle,seed=self.seed,profile=self.profile,method=self.method,success=ok,phase=e.phase,
+        row=dict(cycle=self.cycle,seed=self.seed,profile=self.profile,height=self.height,method=self.method,success=ok,phase=e.phase,
                  reason=reason,steps=e.step_count,metrics=e.metrics(),sources=dict(Counter(self.sources)),
                  manual_table_contact_steps=self.manual_contacts,manual_events=self.manual_events.copy(),physical_task_completed=physical_ok,
                  selected_actions=dict(Counter(t["selected"] for t in self.trace)),
@@ -151,7 +151,7 @@ class Mentor:
         np.savez_compressed(self.out/filename,states=np.asarray(self.ss,np.float32).reshape(-1,87),
                             actions=np.asarray(self.aa,np.float32).reshape(-1,14),
                             next_states=np.asarray(self.nn,np.float32).reshape(-1,87),
-                            sources=np.asarray(self.sources,dtype=str),grip_commands=np.asarray(self.grips,np.float32).reshape(-1,2),finger_commands=np.asarray(self.finger_commands,np.float32).reshape(-1,14),metadata=json.dumps(row))
+                            sources=np.asarray(self.sources,dtype=str),grip_commands=np.asarray(self.grips,np.float32).reshape(-1,2),finger_commands=np.asarray(self.finger_commands,np.float32).reshape(-1,14),next_hand_rotation=np.asarray(self.next_hand_rotation,np.float32).reshape(-1,2,3,3),metadata=json.dumps(row))
         row["data"]=filename;row["trace"]=self.trace
         row["human_steps"]=sum(s=="human" for s in self.sources)
         row["focus_phase"]=self.focus_phase if group=="practice" else None
@@ -293,7 +293,7 @@ class Mentor:
             stable=all(np.linalg.norm(self.env.data.qvel[self.env.free_v[n]:self.env.free_v[n]+3])<.06 for n in set(self.env.objects.values()))
             if not stable or any(self.obs["contact"][i] for i in self.env.active):self.env.done=False
         after=state(self.env,self.obs)
-        self.ss.append(before);self.aa.append(np.asarray(a,np.float32));self.nn.append(after);self.sources.append(source);self.grips.append(command_grip);self.finger_commands.append(self.env.data.ctrl[self.env.hand_a].copy().ravel())
+        self.ss.append(before);self.aa.append(np.asarray(a,np.float32));self.nn.append(after);self.sources.append(source);self.grips.append(command_grip);self.finger_commands.append(self.env.data.ctrl[self.env.hand_a].copy().ravel());self.next_hand_rotation.append(self.env.data.site_xmat[self.env.sites].reshape(2,3,3).copy())
         self.trace.append(dict(step=self.env.step_count,from_phase=old_phase,phase=self.env.phase,phase_completed=bool(not hit and not self.env.failure and (self.env.done or self.env.phase!=old_phase) and (old_phase!="release" or not np.any(self.obs["finger_force"]>.04))),source=source,selected=info["selected"],table_contact=bool(hit),manual_mode=self.manual_mode if source=="human" else None,
             force_n=self.obs["force"].tolist(),contact=self.obs["contact"].tolist(),finger_force_n=self.obs["finger_force"].tolist(),error_m=np.linalg.norm(self.obs["tips"]-self.obs["targets"],axis=1).tolist(),
             scores=info["scores"]))
@@ -481,7 +481,7 @@ class Mentor:
                   next_train_seed=self.train_seed,next_eval_seed=max(r["seed"] for r in self.evaluation)+100)
         p=folder/"manifest.tmp";p.write_text(json.dumps(meta,indent=2),encoding="utf-8");p.replace(folder/"manifest.json")
     def save(self):
-        report=dict(protocol=PROTOCOL,stage=self.stage,message=self.message,contract=getattr(self,"contract",None),
+        report=dict(protocol=PROTOCOL,stage=self.stage,message=self.message,height=self.height,contract=getattr(self,"contract",None),
             capability=getattr(self,"capability",None),practice=self.practice,evaluation=self.evaluation,
             help_request=getattr(self,"help_request",None),assistance=self.assistance,
             model_validation=self.model.validation if self.model is not None else None,

@@ -106,6 +106,7 @@ class Studio:
         ttk.Label(p,text="4. Inspect final evidence",style="Section.TLabel").pack(anchor="w",pady=(6,0))
         ttk.Button(p,text="Open session report",command=self.open_report).pack(fill="x")
         ttk.Button(p,text="Play learned policy / compare",command=self.play).pack(fill="x",pady=4)
+        ttk.Button(p,text="PRISM — Learn from my demonstrations",command=self.prism,style="Accent.TButton").pack(fill="x",pady=5)
         ttk.Label(p,text="Fixed-pelvis G1, articulated three-finger hands and privileged object geometry. Structured learned predictor, not a pretrained foundation WAM.",wraplength=440,style="Muted.TLabel").pack(anchor="w",pady=8)
     def help(self):
         messagebox.showinfo("Quick start","Choose a task and Teach yourself. The robot practises with alternative controller profiles, records real transitions, trains a small world/action model and compares held-out performance. If it asks for help, Teach the difficult phase replays a fresh practice episode to that phase. Jog the selected hand or operate its gripper, then Return control. Human attempts pause for explicit review. Select completed phases or reject and redo. Rejected human data never enters either model. Autonomous failure transitions can still train dynamics. RGB-D opens real camera views. Inspect the report for measured outcomes.",parent=self.root)
@@ -207,6 +208,11 @@ class Studio:
     def finger(self,delta):
         from .hands import FINGERS
         self.call("finger",0 if self.arm.get()=="left" else 1,FINGERS.index(self.finger_joint.get()),delta)
+    def prism(self):
+        path=str(self.session.out) if self.session else filedialog.askdirectory(title="Choose a recorded mentor session")
+        if path:
+            self.running=False
+            subprocess.Popen([sys.executable,"-m","embodiedforge.prism_ui","--session",path])
     def play(self):
         from .mentor import compile_task
         try:task=self.session.task if self.session else compile_task(self.instruction.get())["task"]
