@@ -27,8 +27,12 @@ jobs:
         run: timeout 90s xvfb-run -a env MUJOCO_GL=glfw python -m embodiedforge.workshop_ui --smoke
       - name: Require real station-to-station walking
         run: python -m embodiedforge.workshop_test --out runs/workshop-navigation.json
+      - name: Verify all stations and return in one continuous scene
+        run: python -m embodiedforge.workshop_test --out runs/workshop-full-route.json --route pick_right dual_pick tray button drawer pick_left
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: workshop-navigation
-          path: runs/workshop-navigation.json
+          path: |
+            runs/workshop-navigation.json
+            runs/workshop-full-route.json

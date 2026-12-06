@@ -22,3 +22,6 @@ python -m embodiedforge.workshop_test --out runs/workshop-navigation.json
 This only tests one station transfer; it does not certify all routes or physical hardware.
 
 The first lateral-only transfer test did not reach the station (approximately 5 cm total travelled, no fall). The revised controller faces along the aisle and requests forward/backward velocity, with yaw correction and measured arrival. Qualification must still pass; no root movement is imposed after reset. Command, policy action norm, leg positions and floating base position are logged to diagnose non-moving policies.
+
+## Measured navigation qualification
+The aisle-aligned controller passed the adjacent left-to-right station transfer on commit `989f068`: 170 policy intervals (3.40 s simulated), 1.3537 m net base displacement, 1.3929 m travelled, no fall. This verifies one route, not all routes. The extended continuous route test visits all other stations and returns to the initial one without resetting the robot. It is a separate qualification.
