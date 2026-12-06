@@ -54,10 +54,44 @@ def test_phase_snapshot_isolation(tmp_path):
             o,_=e.step_task(e.pose_action(o))
             if e.phase!="clearance":break
         assert e.phase=="approach"
+        import mujoco
+        # Compare identical derived states after forward, not stale post-integration geometry.
+        mujoco.mj_forward(e.model,e.data);o=e.observe()
         x,meta=capture(e);before=state(e,o);count=e.step_count
+        q=e.data.qpos.copy();v=e.data.qvel.copy();ctrl=e.data.ctrl.copy()
         e.reset_task("pick_left",.8,0)
         restored=restore(e,x,meta)
         assert e.phase=="approach" and e.step_count==count
-        assert np.allclose(state(e,restored),before,atol=1e-4)
+        assert np.array_equal(e.data.qpos,q) and np.array_equal(e.data.qvel,v) and np.array_equal(e.data.ctrl,ctrl)
+        assert np.allclose(state(e,restored),before,atol=1e-6)
         with pytest.raises(ValueError):restore(e,x,meta)
     finally:e.close()
+
+def test_selected_approach_replay_with_context(tmp_path):
+    from embodiedforge.mentor import Mentor,MentorEnv
+    from embodiedforge.prism import load_approved,Trial
+    from embodiedforge.prism_bench import FastEnv
+    e=FastEnv()
+    # Use real physics and save a clean partial approval, not a synthetic success.
+    m=Mentor(e,tmp_path/"partial",3,150,1,1)
+    try:
+        m.start("move the orange block to the green goal")
+        for _ in range(140):
+            m.advance()
+            if e.phase=="engage":break
+        assert e.phase=="engage" and not e.failure
+        m.take_human();m.finish_demonstration()
+        ids=[r["id"] for r in m.pending_review[0]["skills"] if r["eligible"] and r["phase"]=="approach"]
+        assert ids
+        m.review_demo("accept",ids)
+        task,rs=load_approved(m.out);assert [r["phase"] for r in rs]==["approach"]
+        r=rs[0];assert [x["phase"] for x in r["replay_prefix"]]==["clearance"]
+        assert r["replay_prefix"][0]["origin"]=="replay-only context"
+        for isolated in (False,True):
+            trial=Trial(e,task,rs,"recorded",r["seed"],r["height"],150,"approach",source=r["source"],isolated=isolated)
+            while not trial.done:trial.step()
+            assert trial.result["success"] and trial.result["scope"]=="approach"
+            assert not e.done
+            if isolated:assert trial.result["start_mode"]=="recorded phase reset" and not any(x["prefix"] for x in trial.trace)
+            else:assert any(x.get("replay_only_context") for x in trial.trace)
+    finally:m.close();e.close()

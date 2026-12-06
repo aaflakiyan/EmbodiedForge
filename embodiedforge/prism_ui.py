@@ -41,7 +41,7 @@ class Workbench:
         for name,var in (("Scene seed",self.seed),("Table height cm",self.height),("Max control steps",self.steps),("Autonomous variations",self.n),("Training epochs",self.epochs)):
             row=ttk.Frame(p);row.pack(fill="x");ttk.Label(row,text=name).pack(side="left");ttk.Entry(row,textvariable=var,width=9).pack(side="right")
         ttk.Button(p,text="Load trained PRISM checkpoint",command=self.load).pack(fill="x",pady=3)
-        ttk.Button(p,text="1. Reproduce approved recording",command=lambda:self.run("recorded"),style="Accent.TButton").pack(fill="x",pady=4)
+        ttk.Button(p,text="1. Reproduce approved recording (uses recorded context)",command=lambda:self.run("recorded"),style="Accent.TButton").pack(fill="x",pady=4)
         ttk.Button(p,text="Replay selected skill from recorded start (isolated)",command=self.isolate).pack(fill="x",pady=3)
         ttk.Button(p,text="Play learned skill from recorded start (isolated)",command=lambda:self.isolate("chunk")).pack(fill="x",pady=3)
         ttk.Button(p,text="2. Practise verified variations",command=self.augment).pack(fill="x",pady=3)
@@ -188,7 +188,7 @@ class Workbench:
         self.data_label.configure(text=f"Approved phases: {len(self.records)} | human intervals: {sum(int(r['human'].sum()) for r in self.records)} | verified generated phases: {len(self.generated)}\nSelected recording: "+", ".join(f"{r['phase']} ({int(r['human'].sum())} human steps)" for r in self.records if r["source"]==self.source.get()))
         if self.future:self.status.set("TRAINING | "+self.progress)
         elif self.trial:self.status.set(f"{self.trial.method} | {self.env.phase} | {self.env.step_count} steps | "+(self.trial.result["reason"] if self.trial.done else "running" if self.running else "paused"))
-        self.detail.set("Trained phases: "+(", ".join(self.policy.nets) if self.policy else "none")+" | Evidence: "+str(self.out)+(("\nSelected action: "+self.trial.trace[-1]["selected"]) if self.trial and self.trial.trace else ""))
+        self.detail.set("Trained phases: "+(", ".join(self.policy.nets) if self.policy else "none")+" | Evidence: "+str(self.out)+(("\nSelected action: "+self.trial.trace[-1]["selected"]) if self.trial and self.trial.trace else "")+(("\nRecorded replay tip error: %.2f mm; finger error: %.4f rad"%(1000*self.trial.trace[-1]["replay_tip_error_m"],self.trial.trace[-1]["replay_finger_error_rad"])) if self.trial and self.trial.trace and "replay_tip_error_m" in self.trial.trace[-1] else ""))
         self.camera()
     def tick(self):
         if self.closed:return

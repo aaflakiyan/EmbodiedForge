@@ -38,17 +38,22 @@ def load_approved(folder,task=None):
                 meta=json.loads(str(d["phase_contexts"]));contexts={int(i):(x.copy(),meta[str(i)]) for i,x in zip(d["context_indices"],d["context_states"])}
             if not (s.shape==n.shape==(len(a),87) and a.shape==f.shape==(len(a),14) and len(src)==len(a)):raise ValueError("Invalid recording shapes")
             if not all(np.isfinite(x).all() for x in (s,a,n,f)):raise ValueError("Nonfinite recording")
-            cursor=0
+            cursor=0;prefix=[]
             for sk in row["skills"]:
                 start=sk.get("start_index",cursor);end=sk.get("end_index_exclusive",start+sk["steps"]);cursor=end
                 if not (0<=start<=end<=len(a) and end-start==sk["steps"]):raise ValueError("Invalid phase range")
-                if sk["id"] not in review["selected"] or not sk["eligible"] or end==start:continue
+                if not sk["eligible"] or end==start:continue
                 trace=row.get("trace",[])[start:end]
                 if len(trace)!=end-start or any(t.get("table_contact",False) for t in trace) or not trace[-1]["phase_completed"]:continue
-                records.append(dict(phase=sk["phase"],s=s[start:end].copy(),a=np.concatenate([a[start:end],f[start:end]],axis=1),
+                record=dict(phase=sk["phase"],s=s[start:end].copy(),a=np.concatenate([a[start:end],f[start:end]],axis=1),
                     next=n[start:end].copy(),human=(src[start:end]=="human"),rotation=None if rot is None else rot[start:end].copy(),
                     seed=row["seed"],profile=row["profile"],height=row.get("height",session.get("height")),source=row["data"],start=start,
-                    full=bool(review.get("full_training")),origin="approved",context=contexts.get(start)))
+                    full=bool(review.get("full_training")),origin="approved",context=contexts.get(start))
+                if sk["id"] in review["selected"]:
+                    records.append(dict(record,replay_prefix=list(prefix)))
+                # Only clean, physically completed context from this accepted episode.
+                # Never returned as a standalone training record unless selected.
+                prefix.append(dict(record,origin="replay-only context"))
     return actual,records
 
 def features(s):
@@ -156,6 +161,10 @@ class Trial:
         if method=="recorded" and scope is None and (source is None or not all(r["full"] for r in pool)):
             raise ValueError("Exact whole-task replay requires one approved complete recording. Select a phase instead.")
         self.pool=pool
+        self.prefix_context=[]
+        if method=="recorded" and scope and not isolated:
+            match=next((r for r in pool if r["phase"]==scope),None)
+            if match is not None:self.prefix_context=match.get("replay_prefix",[])
         self.profile=pool[0]["profile"] if method=="recorded" else 0
         self.isolated=bool(isolated)
         if self.isolated:
@@ -180,6 +189,9 @@ class Trial:
             self.phase=p;self.index=0;self.ref_index=0;self.queue=[];self.segment=[];self.best_progress=float("inf");self.stalled=0
             if p==self.scope:self.reached=True
             choices=[r for r in self.pool if r["phase"]==p]
+            if self.method=="recorded" and self.scope and not self.reached:
+                context=[r for r in self.prefix_context if r["phase"]==p]
+                if context:choices=context
             # Human-corrected segment preferred; exact replay chooses a single source.
             self.r=max(choices,key=lambda r:(int(r["human"].sum()>0),int(r["human"].sum()))) if choices else None
             self.offset=phase_offset(self.r,e,o) if self.r is not None else None
@@ -254,7 +266,7 @@ class Trial:
             target=self.r["next"][j,28:34].reshape(2,3)+self.offset
             if self.ref_index<len(self.r["a"]) and (np.max(np.linalg.norm(self.o["tips"][list(e.active)]-target[list(e.active)],axis=1))<.025 or self.index>2*(self.ref_index+1)):
                 self.ref_index+=1
-        self.trace.append(dict(step=e.step_count,phase=p,next_phase=e.phase,method=method,selected=selected,scores=scores,prefix=prefix,stalled_intervals=self.stalled if method=="adaptive" else None,contact=bool(hit),finger_force_n=self.o["finger_force"].tolist(),finger_motor_targets=e.data.ctrl[e.hand_a].ravel().tolist()))
+        self.trace.append(dict(step=e.step_count,phase=p,next_phase=e.phase,method=method,selected=selected,scores=scores,prefix=prefix,replay_only_context=bool(prefix and method=="recorded" and self.r is not None and self.r.get("origin")=="replay-only context"),stalled_intervals=self.stalled if method=="adaptive" else None,contact=bool(hit),finger_force_n=self.o["finger_force"].tolist(),finger_motor_targets=e.data.ctrl[e.hand_a].ravel().tolist()))
         self.segment.append((before,a.copy(),after))
         if method=="recorded":
             expected=self.r["next"][self.index-1];self.trace[-1]["replay_tip_error_m"]=float(np.max(np.linalg.norm((after[28:34]-expected[28:34]).reshape(2,3),axis=1)))
