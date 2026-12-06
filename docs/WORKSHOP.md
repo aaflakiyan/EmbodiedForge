@@ -20,3 +20,5 @@ python -m embodiedforge.workshop_test --out runs/workshop-navigation.json
 ```
 
 This only tests one station transfer; it does not certify all routes or physical hardware.
+
+The first lateral-only transfer test did not reach the station (approximately 5 cm total travelled, no fall). The revised controller faces along the aisle and requests forward/backward velocity, with yaw correction and measured arrival. Qualification must still pass; no root movement is imposed after reset. Command, policy action norm, leg positions and floating base position are logged to diagnose non-moving policies.

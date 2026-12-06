@@ -14,7 +14,8 @@ def run(out):
         if e.fallen or e.arrived or e.goal is None:break
     result=e.report();result["initial"]=initial.tolist();result["root_displacement_m"]=float(np.linalg.norm(e.data.qpos[:2]-initial[:2]))
     Path(out).parent.mkdir(parents=True,exist_ok=True);Path(out).write_text(json.dumps(result,indent=2))
-    print(json.dumps(result),flush=True)
+    print(json.dumps({k:v for k,v in result.items() if k!="diagnostics"}),flush=True)
+    print("First/last locomotion diagnostics",json.dumps(result["diagnostics"][:2]+result["diagnostics"][-2:]),flush=True)
     assert e.ticks>0 and np.isfinite(e.data.qpos).all()
     assert e.arrived=="pick_right" and not e.fallen,"Physical navigation not qualified (see recorded result)"
 if __name__=="__main__":

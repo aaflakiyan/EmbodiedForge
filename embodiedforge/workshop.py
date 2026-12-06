@@ -93,9 +93,9 @@ class Workshop:
         self.reset()
     def reset(self):
         mujoco.mj_resetData(self.model,self.data)
-        self.data.qpos[:7]=[0,STATIONS["pick_left"],.79,1,0,0,0]
+        self.data.qpos[:7]=[0,STATIONS["pick_left"],.79,np.sqrt(.5),0,0,np.sqrt(.5)]
         self.data.qpos[self.q]=DEFAULT;self.data.ctrl[self.a]=DEFAULT
-        self.last=np.zeros(29,np.float32);self.history=None;self.goal=None;self.arrived=None;self.status="Standing";self.ticks=0;self.goal_ticks=0;self.settle=0;self.path=[];self.fallen=False
+        self.last=np.zeros(29,np.float32);self.history=None;self.goal=None;self.arrived=None;self.status="Standing";self.ticks=0;self.goal_ticks=0;self.settle=0;self.path=[];self.fallen=False;self.diagnostics=[]
         mujoco.mj_forward(self.model,self.data)
     def select(self,task):
         if task not in STATIONS:raise ValueError("Unknown station")
@@ -119,10 +119,13 @@ class Workshop:
         if self.goal is not None:
             target=np.array([0.,STATIONS[self.goal]])
             err=target-pos;distance=float(np.linalg.norm(err))
-            vel=np.clip(.8*err,[-.23,-.26],[.23,.26])
+            # Face along the aisle and use the forward/backward gait rather than pure sidestepping.
+            vel=np.clip(1.0*err,[-.20,-.45],[.20,.55])
             if distance<.16:vel[:]=0
             cmd[:2]=(np.array([[np.cos(yaw),np.sin(yaw)],[-np.sin(yaw),np.cos(yaw)]])@vel)
-            cmd[:2]=np.clip(cmd[:2],[-.4,-.30],[.4,.30]);cmd[2]=np.clip(-.8*yaw,-.2,.2)
+            cmd[:2]=np.clip(cmd[:2],[-.5,-.30],[.7,.30])
+            yaw_error=np.arctan2(np.sin(np.pi/2-yaw),np.cos(np.pi/2-yaw))
+            cmd[2]=np.clip(.8*yaw_error,-.2,.2)
             self.goal_ticks+=1
         self.last=self.net.run(None,{self.input:self.observation(cmd)})[0].reshape(29)
         if not np.isfinite(self.last).all():raise RuntimeError("Nonfinite walking action")
@@ -130,6 +133,7 @@ class Workshop:
         self.data.ctrl[self.a]=np.clip(DEFAULT+.25*self.last,bounds[:,0],bounds[:,1])
         for _ in range(10):mujoco.mj_step(self.model,self.data)
         self.ticks+=1;self.path.append(self.data.qpos[:3].copy())
+        if self.ticks%50==0:self.diagnostics.append(dict(tick=self.ticks,command=cmd.tolist(),action_norm=float(np.linalg.norm(self.last)),leg_q=self.data.qpos[self.q].tolist(),base=self.data.qpos[:7].tolist()))
         R=self.data.xmat[self.pelvis].reshape(3,3)
         if self.data.qpos[2]<.48 or R[2,2]<.5:
             self.fallen=True;self.status="Fall detected — locomotion failed";return
@@ -144,4 +148,4 @@ class Workshop:
                 self.status="Navigation budget exhausted — station not reached";self.goal=None
     def report(self):
         return dict(status=self.status,arrived=self.arrived,fallen=self.fallen,steps=self.ticks,position=self.data.qpos[:3].tolist(),
-            travelled_m=float(np.linalg.norm(np.diff(np.asarray(self.path),axis=0),axis=1).sum()) if len(self.path)>1 else 0.)
+            travelled_m=float(np.linalg.norm(np.diff(np.asarray(self.path),axis=0),axis=1).sum()) if len(self.path)>1 else 0.,diagnostics=self.diagnostics)
