@@ -48,8 +48,8 @@ def scene(root,world,table):
     handle.set("friction","1.0 .01 .001");handle.set("condim","4")
 
 class HandEnv(ContactEnv):
-    def __init__(self,path=HAND_MODEL,size=192):
-        G1Env.__init__(self,path,size,scene_builder=scene)
+    def __init__(self,path=HAND_MODEL,size=192,render=True):
+        G1Env.__init__(self,path,size,scene_builder=scene,render=render)
         self.hand_joint_ids=np.array([[self.model.joint(f"{s}_hand_{n}_joint").id for n in FINGERS] for s in SIDES])
         self.hand_q=self.model.jnt_qposadr[self.hand_joint_ids]
         self.hand_v=self.model.jnt_dofadr[self.hand_joint_ids]

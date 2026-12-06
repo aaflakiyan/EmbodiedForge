@@ -46,11 +46,11 @@ def make_model(path=MODEL, scene_builder=None):
     return model, stand
 
 class G1Env:
-    def __init__(self, path=MODEL, size=192, scene_builder=None):
+    def __init__(self, path=MODEL, size=192, scene_builder=None, render=True):
         self.model, self.stand = make_model(path, scene_builder)
         self.data = mujoco.MjData(self.model)
         self.size = size
-        self.renderer = mujoco.Renderer(self.model, height=size, width=size)
+        self.renderer = mujoco.Renderer(self.model, height=size, width=size) if render else None
         self.camera = self.model.camera("overhead").id
         self.joints = [self.model.joint(side+"_"+name+"_joint").id for side in SIDES for name in JOINTS]
         self.qids = self.model.jnt_qposadr[self.joints]
@@ -72,7 +72,7 @@ class G1Env:
         self.missing = 0
 
     def close(self):
-        self.renderer.close()
+        if self.renderer is not None:self.renderer.close()
 
     def set_height(self, height):
         if not .60 <= height <= 1.02:

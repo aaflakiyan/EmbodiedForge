@@ -63,7 +63,7 @@ class Workbench:
         for name,width in (("method",78),("scope",85),("seed",65),("ok",55),("reason",235)):
             self.table.heading(name,text=name.title());self.table.column(name,width=width)
         self.table.pack(fill="x",pady=5)
-        ttk.Label(p,text="Only approved phases enter training; successful variation segments are added only when the requested rollout succeeds. No success claim from training loss. Old recordings may lack wrist rotation or table height; use the original height for replay.",wraplength=570).pack(anchor="w")
+        ttk.Label(p,text="Only approved phases and verified variations enter training. Methods share training data. Phase-only comparisons use a classical prefix. The compact Transformer and diffusion are reference implementations, not official checkpoints. Old recordings may lack wrist rotation or table height; use original height for replay.",wraplength=570).pack(anchor="w")
         self.defaults();self.refresh();root.protocol("WM_DELETE_WINDOW",self.close);root.after(30,self.tick)
     def defaults(self):
         rows=[r for r in self.records if r["source"]==self.source.get()]

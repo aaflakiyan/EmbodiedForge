@@ -5,6 +5,7 @@ on:
       - 'embodiedforge/mentor*.py'
       - 'embodiedforge/prism*.py'
       - 'tests/test_prism.py'
+      - 'tests/test_prism_methods.py'
       - 'embodiedforge/skills.py'
       - 'embodiedforge/skill_player.py'
       - 'tests/test_skills.py'
@@ -40,11 +41,11 @@ jobs:
       - name: Model training, command rejection and failure-to-help checks
         run: python -m pytest -q tests/test_mentor.py tests/test_skills.py tests/test_demo_review.py
       - name: PRISM approved physical replay and 28-channel learning
-        run: python -m pytest -q tests/test_prism.py
+        run: python -m pytest -q tests/test_prism.py tests/test_prism_methods.py
       - name: PRISM actual simulation benchmark
         run: |
           python -m embodiedforge.prism_fixture --out runs/prism-example
-          python -m embodiedforge.prism_bench --session runs/prism-example --out runs/prism-benchmark --scope clearance --variations 2 --epochs 5 --trials 1 --steps 80
+          python -m embodiedforge.prism_bench --session runs/prism-example --out runs/prism-benchmark --scope clearance --variations 2 --epochs 5 --trials 2 --steps 100 --workers 2
       - name: PRISM native viewer and RGB-D smoke
         run: timeout 120s xvfb-run -a -s '-screen 0 1920x1080x24' env MUJOCO_GL=glfw python -m embodiedforge.prism_ui --session runs/prism-example --smoke
       - name: Native viewer, camera and human correction

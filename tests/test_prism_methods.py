@@ -1,0 +1,41 @@
+import numpy as np
+import torch
+from embodiedforge.prism import train,Policy,Trial,limits,state
+from embodiedforge.prism_methods import choose,COMPARE
+from embodiedforge.prism_bench import FastEnv
+
+def test_all_methods_actual_physics():
+    e=FastEnv()
+    try:
+        assert e.renderer is None
+        o=e.reset_task("pick_left",.8,0);ss=[];aa=[];nn=[]
+        for _ in range(80):
+            phase=e.phase
+            if phase!="clearance":break
+            s=state(e,o);a=np.r_[e.pose_action(o),e.finger_targets(o["grip"]).ravel()]
+            e.manual_fingers=a[14:].reshape(2,7);o,hit=e.step_task(a[:14])
+            assert not hit
+            ss.append(s);aa.append(a);nn.append(state(e,o))
+        assert e.phase=="approach"
+        r=dict(phase="clearance",s=np.array(ss),a=np.array(aa),next=np.array(nn),human=np.zeros(len(aa),bool),rotation=None,seed=0,profile=0,height=.8,source="test",full=False,origin="approved")
+        lo,hi=limits(e);d=train([r],lo,hi,2,extra_methods=("nearest","bc","transformer","diffusion"));p=Policy(d)
+        for method in COMPARE:
+            t=Trial(e,"pick_left",[r],method,20000,.8,2,"clearance",p,"test" if method in ("relative","hybrid","adaptive") else None)
+            q=e.data.qpos.copy()
+            t.step()
+            assert len(t.trace)==1
+            assert t.trace[0]["method"]==method
+            assert e.step_count==1 or (method=="adaptive" and t.done)
+            if e.step_count==1:assert np.isfinite(e.data.qpos).all() and not np.array_equal(q,e.data.qpos)
+            if method=="adaptive":assert t.trace[0]["scores"]
+        # Relative replay is allowed to settle longer than the recording; no time-exhaustion shortcut.
+        t=Trial(e,"pick_left",[r],"relative",20000,.81,100,"clearance",source="test")
+        while not t.done:t.step()
+        assert t.result["reason"]!="Demonstrated phase exhausted without verified transition"
+        o=e.reset_task("pick_left",.8,0);q=e.data.qpos.copy();clock=e.data.time
+        a=np.r_[e.pose_action(o),e.finger_targets(o["grip"]).ravel()]
+        saved=e.manual_fingers
+        choice,name,scores=choose(e,o,[("pose",a)],lo,hi)
+        assert np.array_equal(q,e.data.qpos) and e.data.time==clock and e.manual_fingers is saved
+        assert len(scores)==1
+    finally:e.close()

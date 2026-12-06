@@ -172,6 +172,7 @@ class Trial:
         prefix=bool(self.scope and not self.reached)
         method=self.method;selected=method;scores=[];clock=time.perf_counter()
         if prefix:method="recorded" if self.method=="recorded" and self.r is not None else "pose"
+        selected=method
         lo,hi=limits(e)
         base=np.concatenate([e.pose_action(o),e.finger_targets(o["grip"]).ravel()])
         ref=None;target=None
@@ -202,7 +203,10 @@ class Trial:
                     pred=self.policy.baselines.propose(p,"nearest",features(state(e,o)),self.generator)[0]
                     candidates.append(("retrieval",lo+(pred+1)*.5*(hi-lo)))
             a,selected,scores=choose(e,o,candidates,lo,hi,target if p in ("engage","close") else None)
-            if a is None:self.finish(selected);return
+            if a is None:
+                self.inference.append(time.perf_counter()-clock)
+                self.trace.append(dict(step=e.step_count,phase=p,next_phase=p,method=method,selected=selected,scores=scores,prefix=prefix,contact=False,blocked=True,finger_force_n=o["finger_force"].tolist()))
+                self.finish(selected);return
         else:
             available=self.policy is not None and (p in self.policy.nets if method in ("chunk","hybrid") else self.policy.baselines.available(p,method))
             if not available:self.finish("No trained "+method+" phase model: "+p);return
