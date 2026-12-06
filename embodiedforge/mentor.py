@@ -12,6 +12,7 @@ from .assist import with_targets
 from .mentor_models import state,fit,Learner,PROTOCOL
 from .skills import SkillBank,segments,competency,bottleneck,fit_bank
 from .demo_review import options,select,full_eligible
+from .prism_context import capture
 
 ALIASES={
  "pick_left":("pick up the orange block","pick and place with the left hand","left hand pick and place","move the orange block to the green goal"),
@@ -124,7 +125,7 @@ class Mentor:
         self.seed=int(seed);self.profile=int(profile);self.method=method;self.stage=stage
         self.env.profile=PROFILES[profile];self.env.manual_grip=None
         self.obs=self.env.reset_task(self.task,self.height,seed)
-        self.trace=[];self.ss=[];self.aa=[];self.nn=[];self.sources=[];self.grips=[];self.finger_commands=[];self.next_hand_rotation=[];self.phase_steps=0
+        self.trace=[];self.ss=[];self.aa=[];self.nn=[];self.sources=[];self.grips=[];self.finger_commands=[];self.next_hand_rotation=[];self.phase_contexts={};self.phase_steps=0
         self.manual_target=None;self.manual_rotation=None;self.jog_steps=0
         self.info={};self.human_attempt=False;self.manual_mode="assisted";self.manual_arm=0;self.manual_joint_target=None;self.manual_contacts=0;self.manual_events=[]
         self.manual_command="translate";self.manual_deadline=self.steps;self.episode_deadline=self.steps
@@ -149,9 +150,9 @@ class Mentor:
         idx=len(self.evaluation) if group=="evaluation" else len(self.practice)
         filename=f"{group}-{idx:03d}.npz"
         np.savez_compressed(self.out/filename,states=np.asarray(self.ss,np.float32).reshape(-1,87),
-                            actions=np.asarray(self.aa,np.float32).reshape(-1,14),
+                            actions=np.asarray(self.aa,np.float64).reshape(-1,14),
                             next_states=np.asarray(self.nn,np.float32).reshape(-1,87),
-                            sources=np.asarray(self.sources,dtype=str),grip_commands=np.asarray(self.grips,np.float32).reshape(-1,2),finger_commands=np.asarray(self.finger_commands,np.float32).reshape(-1,14),next_hand_rotation=np.asarray(self.next_hand_rotation,np.float32).reshape(-1,2,3,3),metadata=json.dumps(row))
+                            sources=np.asarray(self.sources,dtype=str),grip_commands=np.asarray(self.grips,np.float32).reshape(-1,2),finger_commands=np.asarray(self.finger_commands,np.float64).reshape(-1,14),next_hand_rotation=np.asarray(self.next_hand_rotation,np.float32).reshape(-1,2,3,3),phase_contexts=json.dumps({str(i):meta for i,(_,meta) in self.phase_contexts.items()}),context_indices=np.asarray(list(self.phase_contexts),int),context_states=np.asarray([x for x,_ in self.phase_contexts.values()],dtype=np.float64),metadata=json.dumps(row))
         row["data"]=filename;row["trace"]=self.trace
         row["human_steps"]=sum(s=="human" for s in self.sources)
         row["focus_phase"]=self.focus_phase if group=="practice" else None
@@ -165,6 +166,10 @@ class Mentor:
             start=0
             for option in row["skills"]:
                 option["start_index"]=start;start+=option["steps"];option["end_index_exclusive"]=start
+                part=self.trace[option["start_index"]:start]
+                option["human_steps"]=sum(t["source"]=="human" for t in part)
+                option["table_contact_steps"]=sum(bool(t.get("table_contact")) for t in part)
+                option["exclusion_reason"]="" if option["eligible"] else "Robot-table contact" if option["table_contact_steps"] else "Physical phase completion not verified"
             episode=dict(s=ss,a=aa,next=nn,success=ok)
             if self.human_attempt or row["human_steps"]:
                 row["review"]={"status":"pending","selected":[],"full_training":False}
@@ -285,6 +290,7 @@ class Mentor:
         before=state(self.env,self.obs);self.info=info;old_phase=self.env.phase
         if info["blocked"]:
             self.env.failure=info["selected"];return
+        if not self.trace or self.trace[-1]["from_phase"]!=old_phase:self.phase_contexts[len(self.aa)]=capture(self.env)
         command_grip=self.obs["grip"].copy()
         self.obs,hit=self.env.step_task(a,allow_table_contact=source=="human")
         if source=="human" and hit:self.manual_contacts+=1
@@ -293,7 +299,7 @@ class Mentor:
             stable=all(np.linalg.norm(self.env.data.qvel[self.env.free_v[n]:self.env.free_v[n]+3])<.06 for n in set(self.env.objects.values()))
             if not stable or any(self.obs["contact"][i] for i in self.env.active):self.env.done=False
         after=state(self.env,self.obs)
-        self.ss.append(before);self.aa.append(np.asarray(a,np.float32));self.nn.append(after);self.sources.append(source);self.grips.append(command_grip);self.finger_commands.append(self.env.data.ctrl[self.env.hand_a].copy().ravel());self.next_hand_rotation.append(self.env.data.site_xmat[self.env.sites].reshape(2,3,3).copy())
+        self.ss.append(before);self.aa.append(np.asarray(a,np.float64));self.nn.append(after);self.sources.append(source);self.grips.append(command_grip);self.finger_commands.append(self.env.data.ctrl[self.env.hand_a].copy().ravel());self.next_hand_rotation.append(self.env.data.site_xmat[self.env.sites].reshape(2,3,3).copy())
         self.trace.append(dict(step=self.env.step_count,from_phase=old_phase,phase=self.env.phase,phase_completed=bool(not hit and not self.env.failure and (self.env.done or self.env.phase!=old_phase) and (old_phase!="release" or not np.any(self.obs["finger_force"]>.04))),source=source,selected=info["selected"],table_contact=bool(hit),manual_mode=self.manual_mode if source=="human" else None,
             force_n=self.obs["force"].tolist(),contact=self.obs["contact"].tolist(),finger_force_n=self.obs["finger_force"].tolist(),error_m=np.linalg.norm(self.obs["tips"]-self.obs["targets"],axis=1).tolist(),
             scores=info["scores"]))

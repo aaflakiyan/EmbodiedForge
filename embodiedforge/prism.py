@@ -14,6 +14,7 @@ from .assist import with_targets
 from .prism_methods import METHODS,COMPARE,LEARNED,Baselines,train_baselines,choose,progress_error,probes
 import time
 from .prism_domains import scenario
+from .prism_context import restore
 
 PROTOCOL="prism-v1"
 CHUNK=8
@@ -32,6 +33,9 @@ def load_approved(folder,task=None):
         with np.load(file,allow_pickle=False) as d:
             s=d["states"];a=d["actions"];n=d["next_states"];f=d["finger_commands"];src=d["sources"]
             rot=d["next_hand_rotation"] if "next_hand_rotation" in d else None
+            contexts={}
+            if "phase_contexts" in d:
+                meta=json.loads(str(d["phase_contexts"]));contexts={int(i):(x.copy(),meta[str(i)]) for i,x in zip(d["context_indices"],d["context_states"])}
             if not (s.shape==n.shape==(len(a),87) and a.shape==f.shape==(len(a),14) and len(src)==len(a)):raise ValueError("Invalid recording shapes")
             if not all(np.isfinite(x).all() for x in (s,a,n,f)):raise ValueError("Nonfinite recording")
             cursor=0
@@ -41,10 +45,10 @@ def load_approved(folder,task=None):
                 if sk["id"] not in review["selected"] or not sk["eligible"] or end==start:continue
                 trace=row.get("trace",[])[start:end]
                 if len(trace)!=end-start or any(t.get("table_contact",False) for t in trace) or not trace[-1]["phase_completed"]:continue
-                records.append(dict(phase=sk["phase"],s=s[start:end].copy(),a=np.concatenate([a[start:end],f[start:end]],axis=1).astype(np.float32),
+                records.append(dict(phase=sk["phase"],s=s[start:end].copy(),a=np.concatenate([a[start:end],f[start:end]],axis=1),
                     next=n[start:end].copy(),human=(src[start:end]=="human"),rotation=None if rot is None else rot[start:end].copy(),
                     seed=row["seed"],profile=row["profile"],height=row.get("height",session.get("height")),source=row["data"],start=start,
-                    full=bool(review.get("full_training")),origin="approved"))
+                    full=bool(review.get("full_training")),origin="approved",context=contexts.get(start)))
     return actual,records
 
 def features(s):
@@ -142,7 +146,7 @@ def phase_offset(r,env,o):
     return offset
 
 class Trial:
-    def __init__(self,env,task,records,method,seed,height,steps,scope=None,policy=None,source=None,condition="nominal"):
+    def __init__(self,env,task,records,method,seed,height,steps,scope=None,policy=None,source=None,condition="nominal",isolated=False):
         if method not in METHODS:raise ValueError("Unknown method")
         self.env=env;self.task=task;self.records=records;self.method=method;self.seed=seed;self.height,self.domain=scenario(task,height,condition);self.condition=condition;self.steps=steps;self.scope=scope
         self.policy=policy;self.done=False;self.result=None;self.trace=[];self.generated=[];self.segment=[];self.index=0;self.r=None;self.offset=None;self.queue=[];self.reached=False
@@ -153,10 +157,19 @@ class Trial:
             raise ValueError("Exact whole-task replay requires one approved complete recording. Select a phase instead.")
         self.pool=pool
         self.profile=pool[0]["profile"] if method=="recorded" else 0
+        self.isolated=bool(isolated)
+        if self.isolated:
+            if not scope or condition!="nominal" or source is None:raise ValueError("Isolated replay requires one recorded phase and nominal condition")
+            matches=[r for r in pool if r["phase"]==scope and r.get("context") is not None]
+            if not matches:raise ValueError("No phase-entry snapshot. Record a new demonstration or use ordinary replay.")
+            rec=matches[0];self.profile=rec["profile"]
+            if seed!=rec["seed"] or abs(self.height-rec["height"])>1e-8:raise ValueError("Use original seed and height for isolated replay")
         env.profile=PROFILES[self.profile];self.o=env.reset_task(task,self.height,seed,domain=self.domain);self.phase=None
+        if self.isolated:self.o=restore(env,*rec["context"])
+        self.start_step=env.step_count
     def finish(self,reason,ok=False):
         self.done=True;self.result=dict(method=self.method,seed=self.seed,height=self.height,scope=self.scope or "whole task",success=bool(ok),condition=self.condition,domain=self.domain,
-            phase=self.env.phase,steps=self.env.step_count,reason=reason,phase_reached=self.reached,selected_source=self.source,
+            phase=self.env.phase,steps=self.env.step_count-self.start_step,start_mode="recorded phase reset" if self.isolated else "full scene reset",reason=reason,phase_reached=self.reached,selected_source=self.source,
             verified_segments=[r["phase"] for r in self.generated],trace=self.trace,metrics=self.env.metrics(),
             inference_p95_ms=float(np.percentile(self.inference,95))*1000 if self.inference else None,
             selected_actions=dict(__import__("collections").Counter(t.get("selected",t["method"]) for t in self.trace)))
@@ -243,6 +256,9 @@ class Trial:
                 self.ref_index+=1
         self.trace.append(dict(step=e.step_count,phase=p,next_phase=e.phase,method=method,selected=selected,scores=scores,prefix=prefix,stalled_intervals=self.stalled if method=="adaptive" else None,contact=bool(hit),finger_force_n=self.o["finger_force"].tolist(),finger_motor_targets=e.data.ctrl[e.hand_a].ravel().tolist()))
         self.segment.append((before,a.copy(),after))
+        if method=="recorded":
+            expected=self.r["next"][self.index-1];self.trace[-1]["replay_tip_error_m"]=float(np.max(np.linalg.norm((after[28:34]-expected[28:34]).reshape(2,3),axis=1)))
+            self.trace[-1]["replay_finger_error_rad"]=float(np.max(np.abs(after[59:73]-expected[59:73])))
         completed=bool(not hit and not e.failure and (e.done or e.phase!=p) and (p!="release" or not np.any(self.o["finger_force"]>.04)))
         if completed:
             s,a,n=map(np.array,zip(*self.segment))
@@ -251,4 +267,4 @@ class Trial:
         if self.scope and self.reached and (e.done or e.phase!=p):
             self.finish("Verified phase" if completed else "Phase transition not verified",completed);return
         if e.done:self.finish("Verified physical task",True);return
-        if e.step_count>=self.steps:self.finish("Step budget exhausted")
+        if e.step_count-self.start_step>=self.steps:self.finish("Step budget exhausted")

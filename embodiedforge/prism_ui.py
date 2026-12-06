@@ -42,6 +42,8 @@ class Workbench:
             row=ttk.Frame(p);row.pack(fill="x");ttk.Label(row,text=name).pack(side="left");ttk.Entry(row,textvariable=var,width=9).pack(side="right")
         ttk.Button(p,text="Load trained PRISM checkpoint",command=self.load).pack(fill="x",pady=3)
         ttk.Button(p,text="1. Reproduce approved recording",command=lambda:self.run("recorded"),style="Accent.TButton").pack(fill="x",pady=4)
+        ttk.Button(p,text="Replay selected skill from recorded start (isolated)",command=self.isolate).pack(fill="x",pady=3)
+        ttk.Button(p,text="Play learned skill from recorded start (isolated)",command=lambda:self.isolate("chunk")).pack(fill="x",pady=3)
         ttk.Button(p,text="2. Practise verified variations",command=self.augment).pack(fill="x",pady=3)
         ttk.Button(p,text="3. Train arm + finger policy",command=self.fit).pack(fill="x",pady=3)
         row=ttk.Frame(p);row.pack(fill="x")
@@ -80,10 +82,10 @@ class Workbench:
         height=float(self.height.get())/100;seed=int(self.seed.get());steps=int(self.steps.get());scope=None if self.scope.get()=="Whole task" else self.scope.get()
         if not .70<=height<=.94 or seed<0 or not 1<=steps<=5000:raise ValueError("Invalid height, seed or step limit")
         return height,seed,steps,scope
-    def begin(self,method,seed,height,steps,scope,source,augment=False,condition="nominal"):
+    def begin(self,method,seed,height,steps,scope,source,augment=False,condition="nominal",isolated=False):
         if self.future:raise ValueError("Training in progress")
         if method in ("chunk","hybrid","bc","nearest","transformer","act","diffusion") and not self.policy:raise ValueError("Train first")
-        with self.native.guard():self.trial=Trial(self.env,self.task,self.records,method,seed,height,steps,scope,self.policy,source,condition)
+        with self.native.guard():self.trial=Trial(self.env,self.task,self.records,method,seed,height,steps,scope,self.policy,source,condition,isolated)
         self.obs=self.trial.o;self.augmenting=augment;self.running=True
     def load(self):
         if self.future:return
@@ -96,13 +98,22 @@ class Workbench:
             except Exception as e:messagebox.showerror("Checkpoint",str(e))
     def select_methods(self,all_methods):
         for k,v in self.compare_flags.items():v.set(all_methods or k in ("pose","relative","nearest","bc","chunk","adaptive"))
+    def isolate(self,method="recorded"):
+        try:
+            h,s,n,p=self.config()
+            if p is None:raise ValueError("Select an individual skill, not Whole task")
+            rows=[r for r in self.records if r["source"]==self.source.get() and r["phase"]==p]
+            if not rows:raise ValueError("Selected recording has no approved "+p+" phase")
+            r=rows[0];self.stop()
+            self.begin(method,r["seed"],r["height"] if r["height"] is not None else h,n,p,r["source"],isolated=True)
+        except Exception as e:messagebox.showerror("Isolated replay",str(e))
     def automatic(self):
         if self.future:return
         try:
             h,s,n,p=self.config();self.jobs=[]
             rows=[r for r in self.records if r["source"]==self.source.get()]
             self.auto=False;self.auto_reproduce=True
-            self.begin("recorded",rows[0]["seed"],rows[0]["height"] if rows[0]["height"] is not None else h,n,p,self.source.get())
+            self.begin("recorded",rows[0]["seed"],rows[0]["height"] if rows[0]["height"] is not None else h,n,p,self.source.get(),isolated=bool(p and any(r["phase"]==p and r.get("context") is not None for r in rows)))
         except Exception as e:self.auto_reproduce=False;messagebox.showerror("Automatic",str(e))
     def run(self,method):
         try:
@@ -161,7 +172,7 @@ class Workbench:
                 self.generated.extend(x for x in self.trial.generated if self.trial.scope is None or x["phase"]==self.trial.scope)
                 for i,x in enumerate(self.generated):
                     np.savez_compressed(self.out/f"variation-{i:03d}.npz",states=x["s"],actions=x["a"],next_states=x["next"],phase=x["phase"],seed=x["seed"],height=x["height"])
-            self.table.insert("","end",values=(r["method"],r["condition"],r["scope"],r["seed"],"PASS" if r["success"] else "FAIL",r["reason"]))
+            self.table.insert("","end",values=(r["method"],r["condition"],r["scope"]+(" [isolated]" if r.get("start_mode")=="recorded phase reset" else ""),r["seed"],"PASS" if r["success"] else "FAIL",r["reason"]))
             (self.out/"results.json").write_text(json.dumps(self.results,indent=2),encoding="utf-8")
             if self.auto_reproduce:
                 self.auto_reproduce=False
@@ -174,7 +185,7 @@ class Workbench:
             with self.native.guard():self.monitor.update(self.obs)
     def show_camera(self):self.monitor.show();self.root.update_idletasks();self.camera()
     def refresh(self):
-        self.data_label.configure(text=f"Approved phases: {len(self.records)} | human intervals: {sum(int(r['human'].sum()) for r in self.records)} | verified generated phases: {len(self.generated)}")
+        self.data_label.configure(text=f"Approved phases: {len(self.records)} | human intervals: {sum(int(r['human'].sum()) for r in self.records)} | verified generated phases: {len(self.generated)}\nSelected recording: "+", ".join(f"{r['phase']} ({int(r['human'].sum())} human steps)" for r in self.records if r["source"]==self.source.get()))
         if self.future:self.status.set("TRAINING | "+self.progress)
         elif self.trial:self.status.set(f"{self.trial.method} | {self.env.phase} | {self.env.step_count} steps | "+(self.trial.result["reason"] if self.trial.done else "running" if self.running else "paused"))
         self.detail.set("Trained phases: "+(", ".join(self.policy.nets) if self.policy else "none")+" | Evidence: "+str(self.out)+(("\nSelected action: "+self.trial.trace[-1]["selected"]) if self.trial and self.trial.trace else ""))

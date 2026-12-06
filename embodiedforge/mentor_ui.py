@@ -243,7 +243,7 @@ class Studio:
         flags={}
         for skill in row["skills"]:
             v=tk.BooleanVar(value=skill["eligible"]);flags[skill["id"]]=v
-            label=f"{skill['phase']} | {'human-assisted' if skill['human'] else 'autonomous'} | {skill['steps']} steps | {'completed' if skill['success'] else 'incomplete'}"
+            label=f"{skill['phase']} | {skill.get('human_steps',0)} human steps / {skill['steps']} total | "+("eligible" if skill["eligible"] else skill.get("exclusion_reason","incomplete"))
             ttk.Checkbutton(p,text=label,variable=v,state="normal" if skill["eligible"] else "disabled").pack(anchor="w",pady=4)
         def decide(decision,open_prism=False):
             try:

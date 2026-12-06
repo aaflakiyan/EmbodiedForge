@@ -41,3 +41,23 @@ def test_human_weight_and_finger_targets():
     d=train([r],lo,hi,50);p=Policy(d)
     assert d["bank"]["close"]["human_steps"]==12
     assert np.abs(p.chunk("close",s[0])[0,14:]-.6).mean()<.2
+
+def test_phase_snapshot_isolation(tmp_path):
+    from embodiedforge.prism_context import capture,restore
+    from embodiedforge.prism_bench import FastEnv
+    from embodiedforge.prism import state
+    import pytest
+    e=FastEnv()
+    try:
+        o=e.reset_task("pick_left",.8,0)
+        for _ in range(100):
+            o,_=e.step_task(e.pose_action(o))
+            if e.phase!="clearance":break
+        assert e.phase=="approach"
+        x,meta=capture(e);before=state(e,o);count=e.step_count
+        e.reset_task("pick_left",.8,0)
+        restored=restore(e,x,meta)
+        assert e.phase=="approach" and e.step_count==count
+        assert np.allclose(state(e,restored),before,atol=1e-4)
+        with pytest.raises(ValueError):restore(e,x,meta)
+    finally:e.close()
