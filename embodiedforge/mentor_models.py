@@ -8,7 +8,7 @@ import torch
 from torch import nn
 from .g1 import MAX_DELTA
 
-PROTOCOL="mentor-v1"
+PROTOCOL="mentor-hands-v2"
 def state(env,o):
     # Explicit privileged object geometry in the current mechanics environment.
     objects=np.zeros((2,3))
@@ -17,7 +17,7 @@ def state(env,o):
     else:objects[0]=env.position("plunger" if env.task=="button" else "drawer")
     mechanism=[env.data.qpos[env.button_id] if env.task=="button" else 0.,
                env.data.qpos[env.drawer_id] if env.task=="drawer" else 0.]
-    return np.concatenate([o["features"],o["contact"],o["force"],objects.ravel(),mechanism]).astype(np.float32)
+    return np.concatenate([o["features"],o["contact"],o["force"],objects.ravel(),mechanism,o["finger_q"].ravel(),o["finger_dq"].ravel()]).astype(np.float32)
 
 def physical(s):
     # Tip positions, object centres, mechanism travel (14-D).
@@ -26,10 +26,10 @@ def physical(s):
 class Net(nn.Module):
     def __init__(self):
         super().__init__()
-        self.encoder=nn.Sequential(nn.Linear(59,96),nn.SiLU(),nn.Linear(96,64),nn.SiLU())
+        self.encoder=nn.Sequential(nn.Linear(87,96),nn.SiLU(),nn.Linear(96,64),nn.SiLU())
         self.actor=nn.Sequential(nn.Linear(64,64),nn.SiLU(),nn.Linear(64,14),nn.Tanh())
         self.world=nn.Sequential(nn.Linear(78,96),nn.SiLU(),nn.Linear(96,14))
-        for name,n in (("mean",59),("scale",59),("delta_scale",14)):
+        for name,n in (("mean",87),("scale",87),("delta_scale",14)):
             self.register_buffer(name,torch.zeros(n) if name=="mean" else torch.ones(n))
     def forward(self,s,a=None):
         z=self.encoder((s-self.mean)/self.scale)

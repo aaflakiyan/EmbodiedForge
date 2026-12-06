@@ -3,11 +3,11 @@ import argparse,json
 from pathlib import Path
 import numpy as np
 import torch
-from .manipulation import ContactEnv,TASKS
+from .hands import HandEnv as ContactEnv,TASKS
 from .suite import choose_action
 from .plans import CONTROLLERS,LEARNED
 from .lab import train_model,save_model,load_model
-PROTOCOL="contact-v1"
+PROTOCOL="contact-hands-v2"
 def emit(kind,**kw):print(json.dumps(dict(kind=kind,**kw)),flush=True)
 def rollout(e,task,height,seed,config,models,steps,preview=False,label=""):
     o=e.reset_task(task,height,seed);states=[];actions=[]

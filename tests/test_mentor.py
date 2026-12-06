@@ -11,7 +11,7 @@ def test_command_validation():
 def test_joint_world_action(tmp_path):
     rng=np.random.default_rng(1);episodes=[]
     for i in range(3):
-        s=rng.normal(size=(20,59)).astype(np.float32)
+        s=rng.normal(size=(20,87)).astype(np.float32)
         a=rng.uniform(-.03,.03,(20,14)).astype(np.float32)
         nxt=s.copy();nxt[:,28:34]+=.002
         episodes.append(dict(s=s,a=a,next=nxt,success=i!=1))
@@ -24,7 +24,7 @@ def test_actual_state_and_human(tmp_path):
     e=MentorEnv();m=Mentor(e,tmp_path/"session",3,3,1,1)
     try:
         m.start("press the button")
-        assert state(e,m.obs).shape==(59,) and capabilities(e,m.obs)["arm_dof"]==14
+        assert state(e,m.obs).shape==(87,) and capabilities(e,m.obs)["arm_dof"]==14
         m.advance();assert e.step_count==1
         m.take_human();assert m.stage=="human"
         m.jog(0,2,1);m.advance()

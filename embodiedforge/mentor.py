@@ -6,7 +6,7 @@ import json,re
 import numpy as np
 import mujoco
 from .g1 import MAX_DELTA
-from .manipulation import ContactEnv,TASKS
+from .hands import HandEnv,TASKS
 from .policies import classical
 from .assist import with_targets
 from .mentor_models import state,fit,Learner,PROTOCOL
@@ -32,42 +32,24 @@ PROFILES=(
  dict(name="slow contact",clearance=.22,approach=.06,scale=.6),
  dict(name="object feedback",clearance=.23,approach=.08,scale=.8),
 )
-class MentorEnv(ContactEnv):
-    def __init__(self,*args,**kw):
-        self.profile=PROFILES[0];self.manual_grip=None
-        super().__init__(*args,**kw)
-    def desired(self):
-        t,g=super().desired()
-        if self.task not in ("button","drawer"):
-            if self.phase=="clearance":
-                for i in self.active:t[i,2]=self.height+self.profile["clearance"]
-            elif self.phase=="approach":
-                for i in self.active:t[i,2]+=self.profile["approach"]-.075
-            elif self.phase in ("carry","lower") and self.profile["name"]=="object feedback":
-                for i,n in self.objects.items():
-                    p=self.position(n);half=.018 if self.task=="tray" else .025
-                    goal=self.goals.mean(0) if self.task=="tray" else self.goals[i]
-                    wanted=np.array([*goal,self.height+half+(.075 if self.phase=="carry" else .003)])
-                    t[i]=self.data.site_xpos[self.sites[i]]+np.clip(wanted-p,-.10,.10)
-        if self.manual_grip is not None:g=self.manual_grip.copy()
-        return t,g
-    def pose_action(self,o):return super().pose_action(o)*self.profile["scale"]
+class MentorEnv(HandEnv):
+    pass
 
 def capabilities(env,o):
     """Local Jacobian and joint bounds from the actual robot, not a language guess."""
     J=env.jacobian();limits=env.model.jnt_range[env.joints]
     q=o["q"];margin=np.minimum(q-limits[:,0],limits[:,1]-q)
     sv=np.linalg.svd(J,compute_uv=False)
-    return dict(arms=2,arm_dof=14,tools="simulated contact adhesion pads",fixed_pelvis=True,
+    return dict(arms=2,arm_dof=14,tools="articulated three-finger hands",finger_dof=14,fixed_pelvis=True,
                 active_arms=[int(i) for i in env.active],joint_margin_rad=float(np.min(margin)),
                 jacobian_rank=int(np.linalg.matrix_rank(J)),smallest_singular_value=float(sv[-1]),
                 initial_target_distance_m=np.linalg.norm(o["targets"]-o["tips"],axis=1).tolist(),
-                limitations=["no locomotion","no dexterous fingers","privileged object geometry","local feasibility is not a reachability guarantee"])
+                limitations=["no locomotion","privileged object geometry","local feasibility is not a reachability guarantee"])
 
 def diagnosis(env,o,reason):
     phase=env.phase
     if "contact" in reason.lower() and "table" in reason.lower():hint="Table collision: start with a higher clearance and slower approach."
-    elif phase in ("engage","lift") and not all(o["contact"][i] for i in env.active):hint="Intended pad contact missing or lost. Teach an aligned approach and lift."
+    elif phase in ("engage","close","lift") and not all(o["contact"][i] for i in env.active):hint="Opposing thumb/finger contact missing or lost. Teach an aligned approach and lift."
     elif phase in ("carry","lower","release"):hint="Object transport or placement incomplete. Correct the hand position near the destination and release only after support."
     elif phase in ("clearance","approach"):hint="Approach stalled. Teach a collision-free route above the table."
     else:hint="Mechanism has not met its measured success criterion. Teach the remaining motion."
@@ -151,16 +133,16 @@ class Mentor:
         group="evaluation" if self.stage=="evaluate" else "practice"
         idx=len(self.evaluation) if group=="evaluation" else len(self.practice)
         filename=f"{group}-{idx:03d}.npz"
-        np.savez_compressed(self.out/filename,states=np.asarray(self.ss,np.float32).reshape(-1,59),
+        np.savez_compressed(self.out/filename,states=np.asarray(self.ss,np.float32).reshape(-1,87),
                             actions=np.asarray(self.aa,np.float32).reshape(-1,14),
-                            next_states=np.asarray(self.nn,np.float32).reshape(-1,59),
+                            next_states=np.asarray(self.nn,np.float32).reshape(-1,87),
                             sources=np.asarray(self.sources,dtype=str),grip_commands=np.asarray(self.grips,np.float32).reshape(-1,2),metadata=json.dumps(row))
         row["data"]=filename;row["trace"]=self.trace
         row["human_steps"]=sum(s=="human" for s in self.sources)
         if group=="practice":
             self.practice.append(row)
-            self.episodes.append(dict(s=np.asarray(self.ss,np.float32).reshape(-1,59),a=np.asarray(self.aa,np.float32).reshape(-1,14),
-                next=np.asarray(self.nn,np.float32).reshape(-1,59),success=ok))
+            self.episodes.append(dict(s=np.asarray(self.ss,np.float32).reshape(-1,87),a=np.asarray(self.aa,np.float32).reshape(-1,14),
+                next=np.asarray(self.nn,np.float32).reshape(-1,87),success=ok))
         else:self.evaluation.append(row)
         self.save()
         if group=="evaluation":
@@ -252,7 +234,7 @@ class Mentor:
             self.assistance.append(self.help_request);self.cycle+=1
             self.assist_phase=self.help_request.get("phase","")
             self.begin(self.train_seed,3,"pose","assist_replay");self.train_seed+=1
-            if self.assist_phase not in ("clearance","approach","engage","lift","carry","lower","release","press","pull") or self.env.phase==self.assist_phase:self.stage="human"
+            if self.assist_phase not in ("clearance","approach","engage","close","lift","carry","lower","release","retreat","press","pull") or self.env.phase==self.assist_phase:self.stage="human"
         elif self.env.failure:raise ValueError("Reset through a help request after physical failure")
         else:self.stage="human"
         self.manual_target=self.obs["tips"].copy();self.jog_steps=0

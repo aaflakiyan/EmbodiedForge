@@ -66,12 +66,12 @@ class Studio:
             row=ttk.Frame(p);row.pack(fill="x",pady=2)
             for sign in (-1,1):ttk.Button(row,text=title+(" −1 cm" if sign<0 else " +1 cm"),command=lambda a=axis,s=sign:self.jog(a,s)).pack(side="left",fill="x",expand=True)
         row=ttk.Frame(p);row.pack(fill="x")
-        ttk.Button(row,text="Grip on",command=lambda:self.grip(True)).pack(side="left",expand=True,fill="x")
-        ttk.Button(row,text="Grip off",command=lambda:self.grip(False)).pack(side="left",expand=True,fill="x")
+        ttk.Button(row,text="Close fingers",command=lambda:self.grip(True)).pack(side="left",expand=True,fill="x")
+        ttk.Button(row,text="Open fingers",command=lambda:self.grip(False)).pack(side="left",expand=True,fill="x")
         ttk.Button(p,text="Return control and learn from correction",command=self.return_control).pack(fill="x",pady=5)
         ttk.Label(p,text="4. Inspect final evidence",style="Section.TLabel").pack(anchor="w",pady=(6,0))
         ttk.Button(p,text="Open session report",command=self.open_report).pack(fill="x")
-        ttk.Label(p,text="Fixed-pelvis G1, simulated adhesion tools and privileged object geometry. Structured learned predictor, not a pretrained foundation WAM.",wraplength=440,style="Muted.TLabel").pack(anchor="w",pady=8)
+        ttk.Label(p,text="Fixed-pelvis G1, articulated three-finger hands and privileged object geometry. Structured learned predictor, not a pretrained foundation WAM.",wraplength=440,style="Muted.TLabel").pack(anchor="w",pady=8)
     def help(self):
         messagebox.showinfo("Quick start","Choose a task and Teach yourself. The robot practises with alternative controller profiles, records real transitions, trains a small world/action model and compares held-out performance. If it asks for help, Teach the difficult phase replays a fresh practice episode to that phase. Jog the selected hand or operate its gripper, then Return control. Training excludes failed action demonstrations but uses their dynamics transitions. RGB-D opens real camera views. Inspect the report for measured outcomes.",parent=self.root)
     def arrange(self):
@@ -139,6 +139,7 @@ class Studio:
         if m.model:
             v=m.model.validation;text+=f"\nWorld prediction: {1000*v['tip_mae_m']:.2f} mm MAE vs {1000*v['persistence_tip_mae_m']:.2f} mm persistence"
         if m.stage=="complete":text+="\n"+str(m.verification["counts"])
+        if m.obs is not None:text+="\nOpposing finger contact L/R: "+str(m.obs["secure_grasp"].tolist())+"\nThumb / middle / index force (N): "+str(m.obs["finger_force"].round(2).tolist())
         self.detail.set(text)
         key=(m.stage,m.message,len(m.practice),len(m.evaluation))
         if key!=self.last_summary:

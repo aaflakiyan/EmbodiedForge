@@ -7,7 +7,7 @@ import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 import numpy as np
 import torch
-from .manipulation import ContactEnv,TASKS
+from .hands import HandEnv as ContactEnv,TASKS
 from .suite import choose_action
 from .plans import CONTROLLERS,LEARNED
 from .lab import load_model
@@ -19,7 +19,7 @@ from .dashboard import plot
 from .assist import with_targets
 from .studio_help import bind_help
 
-PROTOCOL="contact-v1"
+PROTOCOL="contact-hands-v2"
 
 class Lab:
     def __init__(self,root,smoke=False):
@@ -74,7 +74,7 @@ class Lab:
             row=ttk.Frame(p);row.pack(fill="x");ttk.Label(row,text=label).pack(side="left");ttk.Entry(row,textvariable=var,width=10).pack(side="right")
         ttk.Label(p,text="3. Inspect physical feedback",style="Section.TLabel").pack(anchor="w",pady=5)
         self.detail=tk.StringVar();ttk.Label(p,textvariable=self.detail,wraplength=440,justify="left").pack(anchor="w")
-        ttk.Label(p,text="Contact-based adhesion pads; oracle object pose for mechanics qualification. No dexterous fingers.",wraplength=440).pack(anchor="w",pady=8)
+        ttk.Label(p,text="Native articulated G1 hands; physical friction grasps. Oracle object pose for mechanics qualification.",wraplength=440).pack(anchor="w",pady=8)
         p=pages["Train / compare"].body
         ttk.Label(p,text="Train on successful expert episodes; compare matched held-out seeds.",wraplength=440).pack(anchor="w")
         for title,flags in (("Training tasks",self.train_tasks),("Evaluation tasks",self.test_tasks),("Evaluation controllers",self.test_methods)):
@@ -102,7 +102,7 @@ class Lab:
         self.paused=True
         subprocess.Popen([sys.executable,'-m','embodiedforge.force_lab'])
     def help(self):
-        messagebox.showinfo("Contact lab quick start","1. Select a task, Load task (reset), select POSE and Run.\n2. RGB-D: inspect the actual camera and projected subgoals.\n3. Select other controllers; learned models need contact-v1 weights.\n4. Train / compare: choose training/test tasks separately. Training accepts successful expert episodes only.\n5. Results: inspect real completion, pad contact, lift and mechanism travel.\nTable height changes require reset in this lab. No live scene teleportation.",parent=self.root)
+        messagebox.showinfo("Contact lab quick start","1. Select a task, Load task (reset), select POSE and Run.\n2. RGB-D: inspect the actual camera and projected subgoals.\n3. Select other controllers; learned models need contact-hands-v2 weights.\n4. Train / compare: choose training/test tasks separately. Training accepts successful expert episodes only.\n5. Results: inspect real completion, pad contact, lift and mechanism travel.\nTable height changes require reset in this lab. No live scene teleportation.",parent=self.root)
     def arrange(self):
         self.rect,panel=layout(self.root.winfo_screenwidth(),self.root.winfo_screenheight());self.root.geometry("%dx%d+%d+%d"%panel)
         try:place_native_windows(self.rect)
@@ -129,7 +129,7 @@ class Lab:
         if self.env.done or self.env.failure:
             messagebox.showinfo("Run","Reset task before a new trial.");return
         missing=[s for s in self.config()["sources"] if s in LEARNED and s not in self.models]
-        if missing:messagebox.showinfo("Model needed","Train or load contact-v1 "+", ".join(missing));return
+        if missing:messagebox.showinfo("Model needed","Train or load contact-hands-v2 "+", ".join(missing));return
         try:
             if int(self.limit.get())<1:raise ValueError
         except ValueError:messagebox.showerror("Steps","Enter positive maximum steps.");return
@@ -152,11 +152,11 @@ class Lab:
         e=self.env
         if not self.preview:
             self.status.set(f"{TASKS[e.task]} | {e.phase.upper()} | {'SUCCESS' if e.done else e.failure or ('PAUSED' if self.paused else 'RUNNING')}\n{e.step_count} steps | table {e.height*100:.1f} cm | {self.method.get()}")
-            self.detail.set(f"Contact L/R: {self.obs['contact'].tolist()}\nPad normal force N: {self.obs['force'].round(2).tolist()}\nAdhesion command: {e.grip.tolist()}\nLifted: {e.lifted.tolist()} | dual lift: {e.dual_lift}\nButton travel: {e.max_press*1000:.1f} mm\nDrawer travel: {e.max_drawer*1000:.1f} mm\nSelected action: {self.last_info.get('selected','—')}")
+            self.detail.set(f"Contact L/R: {self.obs['contact'].tolist()}\nFinger contact force N: {self.obs['finger_force'].round(2).tolist()}\nFinger closure command: {e.grip.tolist()}\nLifted: {e.lifted.tolist()} | dual lift: {e.dual_lift}\nButton travel: {e.max_press*1000:.1f} mm\nDrawer travel: {e.max_drawer*1000:.1f} mm\nSelected action: {self.last_info.get('selected','—')}")
         self.camera()
     def load(self,path):
         data=torch.load(path,map_location="cpu",weights_only=True)
-        if data.get("config",{}).get("protocol")!=PROTOCOL:raise ValueError("Use contact-v1 checkpoint, not v3 reaching weights")
+        if data.get("config",{}).get("protocol")!=PROTOCOL:raise ValueError("Use contact-hands-v2 checkpoint, not v3 reaching weights")
         m,model=load_model(path);self.models[m]=model;self.paths[m]=str(Path(path).resolve())
     def pick_weights(self):
         if self.worker:return
