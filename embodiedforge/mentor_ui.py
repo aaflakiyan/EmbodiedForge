@@ -37,6 +37,7 @@ class Studio:
         for title,fn in (("RGB-D",self.show_camera),("Arrange",self.arrange),("MuJoCo",self.open_native),("Help",self.help)):
             ttk.Button(row,text=title,command=fn).pack(side="left",expand=True,fill="x",padx=2)
         row=ttk.Frame(head);row.pack(fill="x",pady=2)
+        ttk.Button(row,text="Workshop",command=lambda:subprocess.Popen([sys.executable,"-m","embodiedforge.workshop_ui"])).pack(side="left",expand=True,fill="x")
         ttk.Button(row,text="Manual panel",command=self.show_manual,style="Accent.TButton").pack(side="left",expand=True,fill="x")
         ttk.Button(row,text="Direct control",command=lambda:self.call("set_manual_mode","direct")).pack(side="left",expand=True,fill="x")
         ttk.Button(row,text="Stop jog",command=lambda:self.call("stop_jog")).pack(side="left",expand=True,fill="x")
@@ -315,8 +316,9 @@ class Studio:
         if self.session:self.session.close()
         self.native.close();self.monitor.close();self.env.close();self.root.destroy()
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--smoke",action="store_true");a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--smoke",action="store_true");p.add_argument("--task",choices=list(TASKS));a=p.parse_args()
     enable_dpi();r=tk.Tk();app=Studio(r,a.smoke);errors=[]
+    if a.task:app.instruction.set(TASKS[a.task])
     if a.smoke:
         def check():
             try:

@@ -1,5 +1,8 @@
 # EmbodiedForge
 
+**Physical workshop (experimental):** [Six-station floating-base navigation](docs/WORKSHOP.md). The locomotion and manipulation experiments are separate; no integrated loco-manipulation claim.
+
+
 **PRISM learning workbench:** [Guide](docs/PRISM.md) — train from approved human recordings, including articulated fingers.
 
 

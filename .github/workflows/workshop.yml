@@ -1,0 +1,34 @@
+name: Workshop physical navigation
+on:
+  push:
+    paths:
+      - 'embodiedforge/workshop*.py'
+      - 'scripts/fetch_walk_policy.py'
+      - '.github/workflows/workshop.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  navigate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: sudo apt-get update && sudo apt-get install -y libosmesa6 libgl1 xvfb xauth python3-tk
+      - run: |
+          python -m pip install numpy==1.26.4 mujoco==3.3.7 onnxruntime==1.20.1
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python scripts/fetch_assets.py
+          python scripts/fetch_walk_policy.py
+      - name: Native workshop viewer smoke
+        run: timeout 90s xvfb-run -a env MUJOCO_GL=glfw python -m embodiedforge.workshop_ui --smoke
+      - name: Require real station-to-station walking
+        run: python -m embodiedforge.workshop_test --out runs/workshop-navigation.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workshop-navigation
+          path: runs/workshop-navigation.json

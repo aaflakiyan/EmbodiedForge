@@ -1,0 +1,22 @@
+# Physical workshop (experimental)
+
+The scene contains six permanent workstations with independently placed objects, spring button and drawer, actual G1 articulated meshes, a free floating pelvis and a pinned Unitree RL Lab 29-DOF velocity policy. Navigation is leg-actuated physics, not an animation, teleport or moving table. Select a station and the controller attempts to walk along the aisle. A fall, timeout or failure to arrive is reported. The user may explicitly reset. Overview and Follow robot camera controls are provided.
+
+Installation in the existing environment:
+
+```powershell
+python scripts/fetch_assets.py
+pip install onnxruntime==1.20.1
+python scripts/fetch_walk_policy.py
+python -m embodiedforge.workshop_ui
+```
+
+The policy and deploy parameters are retrieved from the pinned upstream [Unitree RL Lab](https://github.com/unitreerobotics/unitree_rl_lab/tree/4960b84732b0c2ec593dccbfe963fda1bcd7b1e3), with Git blob checksums and licence. The observation uses the published joint order, five-sample term-major history and gains. The hand-equipped Menagerie model is not the exact upstream training model, so policy transfer is experimental.
+
+When the navigation controller detects arrival, Open arrived station in Teacher opens a separate fixed-pelvis manipulation simulation preselected for that task. Workshop objects stay in place; this is not yet an integrated floating-base manipulation controller or a shared physical handoff. No walking is inferred from a GUI smoke test. The workflow separately requires measured arrival for qualification, and records actual displacement, travelled distance and failure if any.
+
+```powershell
+python -m embodiedforge.workshop_test --out runs/workshop-navigation.json
+```
+
+This only tests one station transfer; it does not certify all routes or physical hardware.
