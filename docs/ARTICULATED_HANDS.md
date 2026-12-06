@@ -12,3 +12,5 @@ The hand geometry and closure targets are initial experimental choices. No claim
 python -m pytest -q tests/test_hands.py
 python -m embodiedforge.contact_bench --out runs/hand-grasps --tasks pick_left pick_right dual_pick tray --methods pose predictive --steps 360
 ```
+
+The qualification workflow also has a separate physical acceptance gate: both left and right single-arm pick-and-place must achieve opposing contact, sustained lift and settled release. A software smoke test passing does not satisfy this gate. Per-step finger joint/force and object traces are saved with evaluation results.

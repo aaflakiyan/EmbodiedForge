@@ -10,7 +10,7 @@ from .lab import train_model,save_model,load_model
 PROTOCOL="contact-hands-v2"
 def emit(kind,**kw):print(json.dumps(dict(kind=kind,**kw)),flush=True)
 def rollout(e,task,height,seed,config,models,steps,preview=False,label=""):
-    o=e.reset_task(task,height,seed);states=[];actions=[]
+    o=e.reset_task(task,height,seed);states=[];actions=[];trace=[]
     for m in models.values():
         if hasattr(m,"reset_rng"):m.reset_rng(seed)
     for i in range(steps):
@@ -18,11 +18,13 @@ def rollout(e,task,height,seed,config,models,steps,preview=False,label=""):
         if info["blocked"]:e.failure=info["selected"];break
         states.append(o["features"].copy());actions.append(act.copy())
         o,hit=e.step_task(act)
+        if i%5==0 or e.done or e.failure:
+            trace.append(dict(step=e.step_count,phase=e.phase,finger_q=o["finger_q"].tolist(),finger_force_n=o["finger_force"].tolist(),secure_grasp=o["secure_grasp"].tolist(),tips=o["tips"].tolist(),targets=o["targets"].tolist(),object_centres={n:e.position(n).tolist() for n in set(e.objects.values())} if task not in ("button","drawer") else {}))
         if preview and (i%5==0 or e.done or e.failure):
             emit("frame",label=label+" / "+e.phase,body_pos=e.model.body_pos.tolist(),qpos=e.data.qpos.tolist(),
                  qvel=e.data.qvel.tolist(),ctrl=e.data.ctrl.tolist(),mocap=e.data.mocap_pos.tolist())
         if e.done or e.failure:break
-    row=dict(task=task,height=height,seed=seed,**e.metrics(),final_tips=o["tips"].tolist(),final_targets=o["targets"].tolist(),final_contact=o["contact"].tolist())
+    row=dict(task=task,height=height,seed=seed,**e.metrics(),final_tips=o["tips"].tolist(),final_targets=o["targets"].tolist(),final_contact=o["contact"].tolist(),trace=trace)
     return row,(np.asarray(states,np.float32).reshape(-1,47),np.asarray(actions,np.float32).reshape(-1,14))
 def main():
     p=argparse.ArgumentParser()
@@ -66,6 +68,6 @@ def main():
                     row,_=rollout(e,task,a.height,a.seed+i,c,models,a.steps,a.preview,task+" / "+method)
                     row["method"]=method;rows.append(row)
                     (a.out/"results.json").write_text(json.dumps(rows,indent=2))
-                    emit("trial",done=len(rows),total=total,row=row)
+                    emit("trial",done=len(rows),total=total,row={k:v for k,v in row.items() if k!="trace"})
     finally:e.close()
 if __name__=="__main__":main()

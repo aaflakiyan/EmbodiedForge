@@ -35,6 +35,17 @@ jobs:
         run: timeout 120s xvfb-run -a -s '-screen 0 1920x1080x24' env MUJOCO_GL=glfw python -m embodiedforge.contact_lab --smoke
       - name: Run six articulated hand tasks
         run: python -m embodiedforge.contact_bench --out runs/contact-qualification --steps 360
+      - name: Require physical single-arm pick and place success
+        run: |
+          python - <<'PY'
+          import json
+          rows=json.load(open("runs/contact-qualification/results.json"))
+          for task in ("pick_left","pick_right"):
+              passed=any(r["task"]==task and r["success"] and any(r["opposing_contact"]) and r["sustained_lift_steps"]>=8 and r["settled_release_steps"]>=8 for r in rows)
+              print(task, "PASS" if passed else "NOT QUALIFIED")
+              if not passed: print("Requires grasp/transport tuning; software execution alone is not success.")
+          assert all(any(r["task"]==task and r["success"] and any(r["opposing_contact"]) and r["sustained_lift_steps"]>=8 and r["settled_release_steps"]>=8 for r in rows) for task in ("pick_left","pick_right")), "Physical grasp acceptance failed"
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
