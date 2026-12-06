@@ -31,6 +31,7 @@ def test_actual_state_and_human(tmp_path):
         m.resume_practice();assert m.stage=="practice"
         for _ in range(20):
             m.advance()
+            if m.stage=="review":m.review_demo("discard")
             if m.stage=="help":break
         assert m.stage=="help" and len(m.practice)==3
         assert not any(r["success"] for r in m.practice)

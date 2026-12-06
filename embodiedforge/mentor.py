@@ -11,6 +11,7 @@ from .policies import classical
 from .assist import with_targets
 from .mentor_models import state,fit,Learner,PROTOCOL
 from .skills import SkillBank,segments,competency,bottleneck,fit_bank
+from .demo_review import options,select,full_eligible
 
 ALIASES={
  "pick_left":("pick up the orange block","pick and place with the left hand","left hand pick and place","move the orange block to the green goal"),
@@ -92,7 +93,7 @@ class Mentor:
         self.auto_retry_remaining=1;self.library=Path(library) if library else None
         self.eval_seed_base=10000;self.reused=None;self.fit_progress=None
         self.skill_records=[];self.bank=None;self.focus_phase=None;self.focus_remaining=0;self.focus_used=False;self.fit_kind=None
-        self.manual_rotation=None;self.replay_results=[]
+        self.manual_rotation=None;self.replay_results=[];self.pending_review=None;self.human_attempt=False;self.review_count=0
     def start(self,text,height=.8):
         if self.stage!="idle":raise ValueError("Start a new session for another task")
         self.contract=compile_task(text);self.height=float(height);self.task=self.contract["task"]
@@ -124,7 +125,7 @@ class Mentor:
         self.obs=self.env.reset_task(self.task,self.height,seed)
         self.trace=[];self.ss=[];self.aa=[];self.nn=[];self.sources=[];self.grips=[];self.finger_commands=[];self.phase_steps=0
         self.manual_target=None;self.manual_rotation=None;self.jog_steps=0
-        self.info={}
+        self.info={};self.human_attempt=False
         self.message=f"{stage}: {self.method} / {self.env.profile['name']} / seed {seed}"
     def begin_practice(self):
         i=len(self.practice)
@@ -157,34 +158,74 @@ class Mentor:
             new=segments(self.trace,ss,aa,nn)
             if self.env.failure and (not new or new[-1]["phase"]!=self.env.phase):
                 new.append(dict(phase=self.env.phase,success=False,human=self.stage=="human",s=ss[:0],a=aa[:0],next=nn[:0],steps=0))
-            self.skill_records.extend(new)
-            row["skills"]=[{k:v for k,v in r.items() if k not in ("s","a","next")} for r in new]
-            self.episodes.append(dict(s=np.asarray(self.ss,np.float32).reshape(-1,87),a=np.asarray(self.aa,np.float32).reshape(-1,14),
-                next=np.asarray(self.nn,np.float32).reshape(-1,87),success=ok))
+            row["skills"]=options(new)
+            episode=dict(s=ss,a=aa,next=nn,success=ok)
+            if self.human_attempt or row["human_steps"]:
+                row["review"]={"status":"pending","selected":[],"full_training":False}
+                self.pending_review=(row,new,episode)
+                self.stage="review";self.jog_steps=0
+                self.message="Review demonstration: select physically successful phases, or discard and redo."
+                self.save();return
+            row["review"]={"status":"autonomous","selected":[i for i in range(len(new))],"full_training":bool(ok)}
+            self.skill_records.extend(new);self.episodes.append(episode)
         else:self.evaluation.append(row)
         self.save()
         if group=="evaluation":
             self.next_evaluation()
-        elif self.focus_remaining:
+        else:self.after_practice()
+    def accepted_full_count(self):
+        return sum(bool(e["success"] and len(e["a"])) for e in self.episodes)
+    def after_practice(self):
+        if self.focus_remaining:
             self.focus_remaining-=1
             if self.focus_remaining:self.begin_practice()
             else:
                 self.focus_phase=None
-                self.start_fit(partial=sum(r["success"] for r in self.practice)<2)
+                self.start_fit(partial=self.accepted_full_count()<2 or len(self.episodes)<3)
         elif len(self.practice)<self.attempts:
             self.begin_practice()
-        elif sum(r["success"] for r in self.practice)>=2 and len(self.practice)>=3:
+        elif self.accepted_full_count()>=2 and len(self.episodes)>=3:
             self.start_fit()
         elif not self.focus_used and self.weak_phase() and len(self.practice)<28 and self.steps>=30:
             self.focus_used=True;self.focus_phase=self.weak_phase();self.focus_remaining=2
             self.begin_practice()
         else:self.start_fit(partial=True) if self.steps>=30 else self.help_for_weakness()
+    def finish_demonstration(self):
+        if self.stage!="human" and not (self.stage=="practice" and self.human_attempt):
+            raise ValueError("No active human demonstration")
+        self.jog_steps=0;self.finish_episode("Operator ended demonstration for review")
+    def review_demo(self,decision,ids=()):
+        if self.stage!="review" or self.pending_review is None:raise ValueError("No pending demonstration")
+        if decision not in ("accept","discard","redo"):raise ValueError("Unknown review decision")
+        row,records,episode=self.pending_review
+        selected=list(ids) if decision=="accept" else []
+        full=False
+        if decision=="accept":
+            chosen=select(records,selected)
+            self.skill_records.extend(chosen)
+            full=full_eligible(row,records,selected)
+            if full:self.episodes.append(episode)
+        row["review"]=dict(status="accepted" if decision=="accept" else "rejected",
+                            selected=selected,full_training=full,decision=decision)
+        self.pending_review=None;self.review_count+=1
+        self.save()
+        if decision=="redo":
+            if self.review_count>=30:
+                self.request_help(dict(phase=row["phase"],reason="Review retry budget exhausted",hint="Start a new session to collect more demonstrations."));return
+            self.assist_phase=getattr(self,"assist_phase",None) or next((s["phase"] for s in row["skills"] if s["human"]),row["phase"])
+            self.begin(row["seed"],row["profile"],"pose","assist_replay")
+            self.human_attempt=True
+            if self.env.phase==self.assist_phase:self.stage="human";self.init_manual()
+            self.message="Redo: same initial scene; previous attempt excluded from training."
+            self.save();return
+        self.after_practice()
     def help_for_weakness(self):
         weak=self.weak_phase()
         bad=next((r for r in reversed(self.practice) if not r["success"] and r["phase"]==weak),None)
         if bad is None:bad=next((r for r in reversed(self.practice) if not r["success"]),self.practice[-1])
         self.request_help(bad["diagnosis"])
     def start_fit(self,partial=False):
+        if self.pending_review is not None:raise ValueError("Review human demonstration before training")
         self.stage="learning";self.message="Training verified phase skills and world/action heads (no robot movement)"
         self.fit_progress=None;self.fit_kind="partial" if partial else "full"
         def train():
@@ -292,6 +333,8 @@ class Mentor:
             if self.assist_phase not in ("clearance","approach","engage","close","lift","carry","lower","release","retreat","press","pull") or self.env.phase==self.assist_phase:self.stage="human"
         elif self.env.failure:raise ValueError("Reset through a help request after physical failure")
         else:self.stage="human"
+        self.human_attempt=True
+        if self.stage=="human":self.assist_phase=self.env.phase
         self.init_manual()
         self.message="Replaying a fresh practice episode to the requested phase" if self.stage=="assist_replay" else "Human correction: jog selected hand; automatic task grip schedule remains active"
         self.save()
@@ -351,7 +394,9 @@ class Mentor:
             model_validation=self.model.validation if self.model is not None else None,
             current_step=self.env.step_count,remaining_auto_retries=self.auto_retry_remaining,reused_skill=self.reused,
             verification=getattr(self,"verification",None),competency=self.competency() if hasattr(self,"task") else [],
-            trained_phases=list(self.bank.models) if self.bank else [],focus_phase=self.focus_phase)
+            trained_phases=list(self.bank.models) if self.bank else [],focus_phase=self.focus_phase,
+            approved_full_demonstrations=self.accepted_full_count(),approved_phase_segments=sum(r["success"] for r in self.skill_records),
+            pending_review=self.pending_review[0]["data"] if self.pending_review else None)
         (self.out/"session.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     def close(self):
         self.pool.shutdown(wait=True,cancel_futures=True)

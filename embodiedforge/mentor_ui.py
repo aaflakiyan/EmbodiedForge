@@ -25,7 +25,7 @@ class Studio:
         self.count=tk.StringVar(value="");self.arm=tk.StringVar(value="left");self.finger_joint=tk.StringVar(value="thumb_0")
         self.height=tk.DoubleVar(value=80);self.attempts=tk.StringVar(value="5")
         self.steps=tk.StringVar(value="300");self.epochs=tk.StringVar(value="12");self.trials=tk.StringVar(value="2");self.reuse=tk.BooleanVar(value=True)
-        self.last_summary=None;self._build()
+        self.last_summary=None;self.review_window=None;self.review_id=None;self._build()
         root.protocol("WM_DELETE_WINDOW",self.close)
         if not smoke:root.after(500,self.arrange)
         root.after(30,self.tick)
@@ -83,13 +83,15 @@ class Studio:
         ttk.Combobox(row,textvariable=self.finger_joint,values=FINGERS,state="readonly",width=12).pack(side="left")
         ttk.Button(row,text="−0.1 rad",command=lambda:self.finger(-.1)).pack(side="left",expand=True,fill="x")
         ttk.Button(row,text="+0.1 rad",command=lambda:self.finger(.1)).pack(side="left",expand=True,fill="x")
-        ttk.Button(p,text="Return control and learn from correction",command=self.return_control).pack(fill="x",pady=5)
+        ttk.Button(p,text="Return control (review before learning)",command=self.return_control).pack(fill="x",pady=5)
+        ttk.Button(p,text="Finish demonstration / review",command=lambda:self.call("finish_demonstration")).pack(fill="x",pady=4)
+        ttk.Button(p,text="Review pending demonstration",command=self.show_review).pack(fill="x")
         ttk.Label(p,text="4. Inspect final evidence",style="Section.TLabel").pack(anchor="w",pady=(6,0))
         ttk.Button(p,text="Open session report",command=self.open_report).pack(fill="x")
         ttk.Button(p,text="Play learned policy / compare",command=self.play).pack(fill="x",pady=4)
         ttk.Label(p,text="Fixed-pelvis G1, articulated three-finger hands and privileged object geometry. Structured learned predictor, not a pretrained foundation WAM.",wraplength=440,style="Muted.TLabel").pack(anchor="w",pady=8)
     def help(self):
-        messagebox.showinfo("Quick start","Choose a task and Teach yourself. The robot practises with alternative controller profiles, records real transitions, trains a small world/action model and compares held-out performance. If it asks for help, Teach the difficult phase replays a fresh practice episode to that phase. Jog the selected hand or operate its gripper, then Return control. Training excludes failed action demonstrations but uses their dynamics transitions. RGB-D opens real camera views. Inspect the report for measured outcomes.",parent=self.root)
+        messagebox.showinfo("Quick start","Choose a task and Teach yourself. The robot practises with alternative controller profiles, records real transitions, trains a small world/action model and compares held-out performance. If it asks for help, Teach the difficult phase replays a fresh practice episode to that phase. Jog the selected hand or operate its gripper, then Return control. Human attempts pause for explicit review. Select completed phases or reject and redo. Rejected human data never enters either model. Autonomous failure transitions can still train dynamics. RGB-D opens real camera views. Inspect the report for measured outcomes.",parent=self.root)
     def arrange(self):
         self.rect,panel=layout(self.root.winfo_screenwidth(),self.root.winfo_screenheight());self.root.geometry("%dx%d+%d+%d"%panel)
         try:place_native_windows(self.rect)
@@ -115,18 +117,20 @@ class Studio:
             messagebox.showerror("Task",str(exc))
     def pause(self):self.running=False
     def resume(self):
-        if self.session and self.session.stage not in ("help","complete","human"):self.running=True
+        if self.session and self.session.stage not in ("help","complete","human","review"):self.running=True
     def step(self):
         self.running=False
         if self.session:
             with self.native.guard():self.session.advance()
             self.refresh()
     def new(self):
+        if self.session and self.session.stage=="review":
+            self.show_review();return
         if self.session and self.session.stage=="learning":
             messagebox.showinfo("Learning","Wait for the current bounded training job to finish before starting a new session.");return
         if self.session:
             self.running=False;self.session.close();self.session=None
-        self.last_summary=None;self.status.set("Ready");self.detail.set("Choose a task.");self.count.set("");self.log.delete("1.0","end")
+        self.last_summary=None;self.review_id=None;self.status.set("Ready");self.detail.set("Choose a task.");self.count.set("");self.log.delete("1.0","end")
         for item in self.skills.get_children():self.skills.delete(item)
     def call(self,fn,*args):
         if self.session is None:return
@@ -154,12 +158,43 @@ class Studio:
         if path:
             self.running=False
             subprocess.Popen([sys.executable,"-m","embodiedforge.skill_player","--task",task,"--checkpoint",path])
+    def show_review(self):
+        m=self.session
+        if m is None or m.pending_review is None:
+            messagebox.showinfo("Demonstration review","No pending demonstration.");return
+        self.running=False
+        if self.review_window and self.review_window.winfo_exists():
+            self.review_window.lift();return
+        row,_,_=m.pending_review
+        win=tk.Toplevel(self.root);self.review_window=win;win.title("Review teaching demonstration")
+        win.geometry("620x620");win.minsize(430,380)
+        page=ScrollPage(win);page.pack(fill="both",expand=True,padx=12,pady=10);p=page.body
+        ttk.Label(p,text="Choose what the robot learns",style="Title.TLabel").pack(anchor="w")
+        ttk.Label(p,text=f"Attempt {row['data']} | {row['steps']} steps | {row['human_steps']} human steps",wraplength=500).pack(anchor="w")
+        ttk.Label(p,text=("Whole task passed" if row["success"] else "Whole task incomplete")+" — "+row["reason"],wraplength=500).pack(anchor="w",pady=6)
+        ttk.Label(p,text="Only verified completed phases can be selected. Unchecked or rejected data never enters either training head. View the final state in MuJoCo / RGB-D before deciding.",wraplength=500).pack(anchor="w")
+        flags={}
+        for skill in row["skills"]:
+            v=tk.BooleanVar(value=skill["eligible"]);flags[skill["id"]]=v
+            label=f"{skill['phase']} | {'human-assisted' if skill['human'] else 'autonomous'} | {skill['steps']} steps | {'completed' if skill['success'] else 'incomplete'}"
+            ttk.Checkbutton(p,text=label,variable=v,state="normal" if skill["eligible"] else "disabled").pack(anchor="w",pady=4)
+        def decide(decision):
+            try:
+                ids=[i for i,v in flags.items() if v.get()]
+                with self.native.guard():m.review_demo(decision,ids)
+                win.destroy();self.review_window=None;self.running=True;self.refresh()
+            except Exception as exc:messagebox.showerror("Review",str(exc),parent=win)
+        ttk.Button(p,text="Accept selected phases",command=lambda:decide("accept"),style="Accent.TButton").pack(fill="x",pady=6)
+        ttk.Button(p,text="Reject and redo same scene",command=lambda:decide("redo")).pack(fill="x",pady=4)
+        ttk.Button(p,text="Discard and continue",command=lambda:decide("discard")).pack(fill="x",pady=4)
+        ttk.Label(p,text="Closing this window keeps the attempt pending. No training begins until you decide.",wraplength=500).pack(anchor="w",pady=6)
+        win.protocol("WM_DELETE_WINDOW",lambda:(win.destroy(),setattr(self,"review_window",None)))
     def return_control(self):self.call("resume_practice")
     def refresh(self):
         m=self.session
         if not m:return
         self.obs=m.obs;self.status.set(m.stage.upper()+" | "+self.env.phase.upper())
-        self.count.set(f"Practice: {sum(r['success'] for r in m.practice)}/{len(m.practice)} verified | Evaluation: {len(m.evaluation)} trials | step {self.env.step_count}")
+        self.count.set(f"Practice: {len(m.practice)} recorded | Full training demos: {m.accepted_full_count()} | Evaluation: {len(m.evaluation)} | step {self.env.step_count}")
         text=m.message
         if m.reused:text+="\nSkill memory: "+("loaded a previous qualified model" if "source" in m.reused else "not loaded: "+m.reused.get("error",""))
         if m.stage=="learning" and m.fit_progress:
@@ -181,6 +216,11 @@ class Studio:
         if key!=self.last_summary:
             self.log.insert("end",m.stage.upper()+" — "+m.message+"\n");self.log.see("end");self.last_summary=key
         self.camera()
+        if m.stage=="review" and m.pending_review:
+            self.running=False
+            ident=m.pending_review[0]["data"]
+            if self.review_id!=ident:
+                self.review_id=ident;self.root.after_idle(self.show_review)
     def open_report(self):
         if self.session:
             from .mentor_report import write
@@ -192,7 +232,7 @@ class Studio:
             if self.session and (self.running or self.session.stage=="learning"):
                 with self.native.guard():self.session.advance()
                 self.refresh()
-                if self.session.stage in ("help","complete"):self.running=False
+                if self.session.stage in ("help","complete","review"):self.running=False
             self.native.draw()
         except Exception as e:
             self.running=False;self.detail.set(str(e))
