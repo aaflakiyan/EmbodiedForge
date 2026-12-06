@@ -21,3 +21,5 @@ python -m embodiedforge.workshop_test --out runs/workshop-work.json --route butt
 ```
 
 The scene uses known station and object locations (privileged simulator geometry), not visual SLAM or language planning. Policy assets come from Unitree RL Lab pinned revision 4960b84732b0c2ec593dccbfe963fda1bcd7b1e3, checked against upstream blob hashes.
+
+Turning uses an experimental yaw command bound of 0.45 rad/s, beyond the upstream deployment configuration of ±0.2. Actual orientation, fall state and docking remain measured, and the wider command range is not yet qualified.

@@ -148,12 +148,12 @@ class Workshop:
         threshold=.11 if kind=="dock" else .15
         cmd=np.zeros(3)
         # Turn on the spot before commanding translation. No prescribed base motion.
-        if abs(turn)<.28 and distance>threshold:
+        if kind!="turn" and abs(turn)<.28 and distance>threshold:
             v=rotation(yaw).T@(err*1.5)
             cmd[:2]=np.clip(v,[-.45,-.22],[.55,.22])
             if abs(cmd[0])<.17 and abs(v[0])>.045:cmd[0]=np.sign(v[0])*.17
-        cmd[2]=np.clip(turn*1.5,-.2,.2)
-        if abs(turn)>.12 and abs(cmd[2])<.13:cmd[2]=np.sign(turn)*.13
+        cmd[2]=np.clip(turn*1.6,-.45,.45)
+        if abs(turn)>.09 and abs(cmd[2])<.25:cmd[2]=np.sign(turn)*.25
         if abs(turn)<.08:cmd[2]=0
         self.status=f"{TASKS[self.goal]} | {kind} | {distance:.2f} m | heading error {np.rad2deg(turn):.0f}°"
         return cmd
@@ -162,7 +162,7 @@ class Workshop:
         dist=float(np.linalg.norm(target-self.data.qpos[:2]))
         velocity=float(np.linalg.norm(self.data.qvel[:2]))
         aligned=abs(angle(heading-self.yaw()))<(.14 if kind=="dock" else .18)
-        self.settle=self.settle+1 if dist<(.145 if kind=="dock" else .19) and velocity<.18 and aligned else 0
+        self.settle=self.settle+1 if (kind=="turn" or dist<(.145 if kind=="dock" else .19)) and velocity<.18 and aligned else 0
         if self.settle>=12:
             self.route.pop(0);self.settle=0
             if not self.route:
