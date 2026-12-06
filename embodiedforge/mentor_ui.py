@@ -315,11 +315,33 @@ def main():
                 app.attempts.set("3");app.steps.set("3");app.epochs.set("1");app.trials.set("1")
                 app.start();app.pause();app.step();assert app.session.env.step_count==1
                 app.take_human();assert app.session.stage=="human"
-                app.jog(2,1);app.pause();app.step()
-                app.return_control();assert app.session.stage=="practice"
+                assert app.session.manual_mode=="direct"
+                app.show_manual();r.update_idletasks();assert app.manual_window.winfo_exists()
+                app.manual_mode.set("assisted");app.change_mode()
+                old_predict=app.env.predict_candidate
+                app.env.predict_candidate=lambda *args:dict(contact=True,score=1.,predicted_error_m=.1)
+                old=app.env.step_count
+                app.jog(0,1);app.pause();app.step()
+                assert app.env.step_count==old and app.session.jog_steps==0
+                assert app.session.stage=="human"
+                app.call("escape_up",0);app.pause()
+                assert app.session.manual_mode=="direct"
+                q=app.env.data.qpos[app.env.qids].copy()
+                for _ in range(4):app.step()
+                assert app.env.step_count==old+4 and app.session.stage=="human"
+                assert np.linalg.norm(app.env.data.qpos[app.env.qids][:7]-q[:7])>1e-5
+                app.env.predict_candidate=old_predict
+                app.call("stop_jog");app.arm_jog(3);app.pause();app.step()
+                assert app.session.stage=="human"
+                app.call("stop_jog")
+                # Contact may be legitimate in direct mode; do not hide a failed return-to-autonomy.
+                if not app.env.table_contact(app.env.data):
+                    app.return_control();assert app.session.stage=="practice"
+                else:
+                    app.call("finish_demonstration");assert app.session.stage=="review"
                 app.pause();app.show_camera();r.update_idletasks();app.camera()
                 assert app.monitor.last is not None
-                print("Autonomous teacher GUI, teleop takeover and camera smoke passed",flush=True)
+                print("GUI: rejected assisted jog, direct escape, measured arm movement, manual joint control and camera passed",flush=True)
             except Exception as e:errors.append(e)
             finally:app.close()
         r.after(500,check)

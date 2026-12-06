@@ -302,6 +302,8 @@ class Mentor:
         if self.stage not in ("practice","evaluate","human","assist_replay"):return
         if self.stage=="human":
             if self.jog_steps<=0:return
+            if self.env.step_count>=self.manual_deadline:
+                self.stop_jog();self.message="Teaching budget exhausted. Extend teaching budget or finish demonstration.";return
             o=with_targets(self.obs,self.manual_target)
             o["orientation"]=self.manual_rotation
             o["orientation_arms"]=(self.manual_arm,)
@@ -359,6 +361,8 @@ class Mentor:
             self.stage="human";self.init_manual()
             self.message="Reached requested phase. Direct simulation ready. Jog the selected arm, or choose Assisted. Return control when finished.";self.save();return
         deadline=self.manual_deadline if self.stage=="human" else self.episode_deadline
+        if self.stage=="human" and self.env.step_count>=deadline and not self.env.done and not self.env.failure:
+            self.stop_jog();self.message="Teaching budget exhausted. Extend teaching budget or finish demonstration.";self.save();return
         if self.env.done or self.env.failure or self.env.step_count>=deadline:
             reason=("physical goal reached; contact-contaminated teaching is not qualified" if self.manual_contacts else "verified task outcome") if self.env.done else self.env.failure or "step budget exhausted"
             if self.stage=="evaluate":
