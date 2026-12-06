@@ -70,7 +70,7 @@ class HandEnv(ContactEnv):
         self._spec=mujoco.mjtState.mjSTATE_INTEGRATION
         self._state=np.empty(mujoco.mj_stateSize(self.model,self._spec))
         self._copy=mujoco.MjData(self.model)
-        self.manual_grip=None;self.profile={"clearance":.23,"approach":.075,"scale":1.,"name":"standard"}
+        self.manual_grip=None;self.manual_fingers=None;self.profile={"clearance":.23,"approach":.075,"scale":1.,"name":"standard"}
         self.grasp_streak=0;self.secure_seen=np.zeros(2,bool);self.hold_steps=0;self.release_steps=0
         self.closure=np.zeros(2)
 
@@ -83,7 +83,7 @@ class HandEnv(ContactEnv):
 
     def reset_task(self,task="pick_left",height=.8,seed=0):
         # Explicit reset is the only place free-body poses are assigned.
-        self.manual_grip=None;self.closure=np.zeros(2);self.grasp_streak=0
+        self.manual_grip=None;self.manual_fingers=None;self.closure=np.zeros(2);self.grasp_streak=0
         self.secure_seen=np.zeros(2,bool);self.hold_steps=0;self.release_steps=0
         # Parent reset calls observe, which uses the hand-specific goals.
         super().reset_task(task,height,seed)
@@ -182,15 +182,16 @@ class HandEnv(ContactEnv):
         return o
 
     def pose_action(self,o):
-        if self.phase=="clearance":return classical(self,o)*self.profile["scale"]
+        if self.phase=="clearance" and o.get("orientation") is None:return classical(self,o)*self.profile["scale"]
         J=self.jacobian();err=(o["targets"]-o["tips"]).ravel()
         blocks=[J];errors=[err]
-        for i in self.active:
+        for i in o.get("orientation_arms",self.active):
             sid=self.sites[i]
             rot=self.data.site_xmat[sid].reshape(3,3)
             # Approach horizontally with vertical finger spacing.
             want=np.array([[1,0,0],[0,1,0],[0,0,1]],float)
             if self.task=="button":want=np.array([[0,0,1],[0,1,0],[-1,0,0]],float)
+            if o.get("orientation") is not None:want=o["orientation"][i]
             jr=np.zeros((3,self.model.nv));mujoco.mj_jacSite(self.model,self.data,None,jr,sid)
             for k in (0,2):
                 axis=rot[:,k]
@@ -204,7 +205,7 @@ class HandEnv(ContactEnv):
         limits=self.model.jnt_range[self.joints]
         d.ctrl[self.aids]=np.clip(d.qpos[self.qids]+np.clip(a,-MAX_DELTA,MAX_DELTA),limits[:,0],limits[:,1])
         # Actual motor targets; contact is a consequence of closing fingers.
-        d.ctrl[self.hand_a]=self.finger_targets(grip)
+        d.ctrl[self.hand_a]=self.finger_targets(grip) if self.manual_fingers is None else self.manual_fingers
 
     def predict_candidate(self,a,o,horizon):
         mujoco.mj_getState(self.model,self.data,self._state,self._spec)

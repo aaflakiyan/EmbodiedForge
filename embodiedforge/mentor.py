@@ -10,6 +10,7 @@ from .hands import HandEnv,TASKS
 from .policies import classical
 from .assist import with_targets
 from .mentor_models import state,fit,Learner,PROTOCOL
+from .skills import SkillBank,segments,competency,bottleneck,fit_bank
 
 ALIASES={
  "pick_left":("pick up the orange block","pick and place with the left hand","left hand pick and place","move the orange block to the green goal"),
@@ -90,6 +91,8 @@ class Mentor:
         self.train_seed=0;self.height=.8;self.manual_target=None;self.jog_steps=0
         self.auto_retry_remaining=1;self.library=Path(library) if library else None
         self.eval_seed_base=10000;self.reused=None;self.fit_progress=None
+        self.skill_records=[];self.bank=None;self.focus_phase=None;self.focus_remaining=0;self.focus_used=False;self.fit_kind=None
+        self.manual_rotation=None;self.replay_results=[]
     def start(self,text,height=.8):
         if self.stage!="idle":raise ValueError("Start a new session for another task")
         self.contract=compile_task(text);self.height=float(height);self.task=self.contract["task"]
@@ -117,7 +120,8 @@ class Mentor:
         self.env.profile=PROFILES[profile];self.env.manual_grip=None
         self.obs=self.env.reset_task(self.task,self.height,seed)
         self.trace=[];self.ss=[];self.aa=[];self.nn=[];self.sources=[];self.grips=[];self.phase_steps=0
-        self.manual_target=None;self.jog_steps=0
+        self.manual_target=None;self.manual_rotation=None;self.jog_steps=0
+        self.info={}
         self.message=f"{stage}: {self.method} / {self.env.profile['name']} / seed {seed}"
     def begin_practice(self):
         i=len(self.practice)
@@ -125,6 +129,9 @@ class Mentor:
         p=0 if i==0 else 3 if self.practice[-1]["phase"] in ("carry","lower","release") else i%3
         m="hybrid" if self.model is not None and i%2==0 else "pose" if i%3!=2 else "predictive"
         self.begin(self.train_seed,p,m,"practice");self.train_seed+=1
+        if self.focus_phase:self.message+=" | focus: "+self.focus_phase
+    def competency(self):return competency(self.task,self.skill_records)
+    def weak_phase(self):return bottleneck(self.task,self.skill_records)
     def finish_episode(self,reason):
         e=self.env;ok=bool(e.done and not e.failure)
         row=dict(cycle=self.cycle,seed=self.seed,profile=self.profile,method=self.method,success=ok,phase=e.phase,
@@ -139,23 +146,46 @@ class Mentor:
                             sources=np.asarray(self.sources,dtype=str),grip_commands=np.asarray(self.grips,np.float32).reshape(-1,2),metadata=json.dumps(row))
         row["data"]=filename;row["trace"]=self.trace
         row["human_steps"]=sum(s=="human" for s in self.sources)
+        row["focus_phase"]=self.focus_phase if group=="practice" else None
         if group=="practice":
             self.practice.append(row)
+            ss=np.asarray(self.ss,np.float32).reshape(-1,87);aa=np.asarray(self.aa,np.float32).reshape(-1,14);nn=np.asarray(self.nn,np.float32).reshape(-1,87)
+            new=segments(self.trace,ss,aa,nn);self.skill_records.extend(new)
+            row["skills"]=[{k:v for k,v in r.items() if k not in ("s","a","next")} for r in new]
             self.episodes.append(dict(s=np.asarray(self.ss,np.float32).reshape(-1,87),a=np.asarray(self.aa,np.float32).reshape(-1,14),
                 next=np.asarray(self.nn,np.float32).reshape(-1,87),success=ok))
         else:self.evaluation.append(row)
         self.save()
         if group=="evaluation":
             self.next_evaluation()
+        elif self.focus_remaining:
+            self.focus_remaining-=1
+            if self.focus_remaining:self.begin_practice()
+            else:
+                self.focus_phase=None
+                self.start_fit(partial=True)
         elif len(self.practice)<self.attempts:
             self.begin_practice()
         elif sum(r["success"] for r in self.practice)>=2 and len(self.practice)>=3:
             self.start_fit()
-        else:self.request_help(next((r["diagnosis"] for r in reversed(self.practice) if not r["success"]),row["diagnosis"]))
-    def start_fit(self):
-        self.stage="learning";self.message="Training world/action heads on recorded transitions (no robot movement)"
-        self.fit_progress=None
-        self.future=self.pool.submit(fit,list(self.episodes),self.epochs,self.cycle,lambda n,total,loss:setattr(self,'fit_progress',(n,total,loss)));self.save()
+        elif not self.focus_used and self.weak_phase() and len(self.practice)<28 and self.steps>=30:
+            self.focus_used=True;self.focus_phase=self.weak_phase();self.focus_remaining=2
+            self.begin_practice()
+        else:self.start_fit(partial=True) if self.steps>=30 else self.help_for_weakness()
+    def help_for_weakness(self):
+        weak=self.weak_phase()
+        bad=next((r for r in reversed(self.practice) if not r["success"] and r["phase"]==weak),None)
+        if bad is None:bad=next((r for r in reversed(self.practice) if not r["success"]),self.practice[-1])
+        self.request_help(bad["diagnosis"])
+    def start_fit(self,partial=False):
+        self.stage="learning";self.message="Training verified phase skills and world/action heads (no robot movement)"
+        self.fit_progress=None;self.fit_kind="partial" if partial else "full"
+        def train():
+            progress=lambda n,total,loss:setattr(self,"fit_progress",(n,total,loss))
+            bank=fit_bank(self.task,list(self.skill_records),self.epochs,self.cycle,progress)
+            model=None if partial else fit(list(self.episodes),self.epochs,self.cycle,progress)
+            return bank,model
+        self.future=self.pool.submit(train);self.save()
     def request_help(self,d):
         self.stage="help";self.message=d["hint"];self.help_request=d;self.save()
     def next_evaluation(self):
@@ -180,11 +210,15 @@ class Mentor:
                 else:self.request_help(bad["diagnosis"])
     def poll_fit(self):
         if self.stage!="learning" or not self.future.done():return
-        try:self.model=self.future.result()
+        try:self.bank,new_model=self.future.result()
         except Exception as exc:self.request_help(dict(phase="learning",reason=str(exc),hint="Insufficient reliable learning data. Record another successful practice episode."));return
+        if self.bank.models:self.bank.save(self.out/"skills.pt")
+        if new_model is not None:self.model=new_model
+        if self.fit_kind=="partial":
+            self.help_for_weakness();return
         self.model.save(self.out/f"candidate-{self.cycle}.pt");self.next_evaluation();self.save()
     def record_step(self,a,info,source):
-        before=state(self.env,self.obs);self.info=info
+        before=state(self.env,self.obs);self.info=info;old_phase=self.env.phase
         if info["blocked"]:
             self.env.failure=info["selected"];return
         command_grip=self.obs["grip"].copy()
@@ -195,7 +229,7 @@ class Mentor:
             if not stable or any(self.obs["contact"][i] for i in self.env.active):self.env.done=False
         after=state(self.env,self.obs)
         self.ss.append(before);self.aa.append(np.asarray(a,np.float32));self.nn.append(after);self.sources.append(source);self.grips.append(command_grip)
-        self.trace.append(dict(step=self.env.step_count,phase=self.env.phase,source=source,selected=info["selected"],
+        self.trace.append(dict(step=self.env.step_count,from_phase=old_phase,phase=self.env.phase,phase_completed=bool(not self.env.failure and (self.env.done or self.env.phase!=old_phase) and (old_phase!="release" or not np.any(self.obs["finger_force"]>.04))),source=source,selected=info["selected"],
             force_n=self.obs["force"].tolist(),contact=self.obs["contact"].tolist(),error_m=np.linalg.norm(self.obs["tips"]-self.obs["targets"],axis=1).tolist(),
             scores=info["scores"]))
     def advance(self):
@@ -204,7 +238,9 @@ class Mentor:
         if self.stage=="human":
             if self.jog_steps<=0:return
             o=with_targets(self.obs,self.manual_target)
-            a=classical(self.env,o);a*=min(1.,.035/max(np.max(np.abs(a)),1e-9))
+            o["orientation"]=self.manual_rotation
+            o["orientation_arms"]=(0,1)
+            a=self.env.pose_action(o);a*=min(1.,.035/max(np.max(np.abs(a)),1e-9))
             p=self.env.predict_candidate(a,o,3)
             info=dict(selected="human jog",scores=[dict(name="human jog",**p)],blocked=p["contact"])
             self.jog_steps-=1
@@ -212,10 +248,14 @@ class Mentor:
                 self.message="Jog rejected by prediction. Choose a different direction.";self.jog_steps=0;return
             self.record_step(a,info,"human")
         else:
-            a,info=action(self.env,self.obs,self.method,self.model)
+            model=self.model
+            if self.method=="hybrid" and self.bank is not None:model=self.bank.get(self.env.phase) or model
+            a,info=action(self.env,self.obs,self.method,model)
             self.record_step(a,info,self.method)
+        if self.focus_remaining and self.stage=="practice" and self.trace and self.trace[-1]["from_phase"]==self.focus_phase and self.trace[-1]["phase_completed"] and not self.env.done:
+            self.finish_episode("Focused phase completed; whole task not evaluated");return
         if self.stage=="assist_replay" and not self.env.failure and not self.env.done and self.env.phase==self.assist_phase:
-            self.stage="human";self.manual_target=self.obs["tips"].copy();self.jog_steps=0
+            self.stage="human";self.init_manual()
             self.message="Reached requested phase. Correct the motion using teleoperation, then resume.";self.save();return
         if self.env.done or self.env.failure or self.env.step_count>=self.steps:
             reason="verified task outcome" if self.env.done else self.env.failure or "step budget exhausted"
@@ -237,9 +277,29 @@ class Mentor:
             if self.assist_phase not in ("clearance","approach","engage","close","lift","carry","lower","release","retreat","press","pull") or self.env.phase==self.assist_phase:self.stage="human"
         elif self.env.failure:raise ValueError("Reset through a help request after physical failure")
         else:self.stage="human"
-        self.manual_target=self.obs["tips"].copy();self.jog_steps=0
+        self.init_manual()
         self.message="Replaying a fresh practice episode to the requested phase" if self.stage=="assist_replay" else "Human correction: jog selected hand; automatic task grip schedule remains active"
         self.save()
+    def init_manual(self):
+        self.manual_target=self.obs["tips"].copy();self.jog_steps=0
+        self.manual_rotation=self.env.data.site_xmat[self.env.sites].reshape(2,3,3).copy()
+    def rotate(self,arm,axis,degrees):
+        if self.stage!="human":raise ValueError("Take human control first")
+        t=np.deg2rad(float(degrees));v=np.eye(3)[axis]
+        K=np.array([[0,-v[2],v[1]],[v[2],0,-v[0]],[-v[1],v[0],0]])
+        R=np.eye(3)+np.sin(t)*K+(1-np.cos(t))*(K@K)
+        self.manual_rotation[arm]=R@self.manual_rotation[arm];self.jog_steps=10
+    def finger(self,arm,joint,radians):
+        if self.stage!="human":raise ValueError("Take human control first")
+        if self.env.manual_fingers is None:self.env.manual_fingers=self.env.data.ctrl[self.env.hand_a].copy()
+        bounds=self.env.model.jnt_range[self.env.hand_joint_ids[arm,joint]]
+        self.env.manual_fingers[arm,joint]=np.clip(self.env.manual_fingers[arm,joint]+radians,*bounds)
+        self.jog_steps=10
+    def focus(self):
+        if self.stage!="help":raise ValueError("Focused practice requires a help request")
+        phase=self.weak_phase()
+        if not phase or len(self.practice)>=28:raise ValueError("No observed weak phase or budget exhausted")
+        self.focus_phase=phase;self.focus_remaining=2;self.cycle+=1;self.begin_practice();self.save()
     def jog(self,arm,axis,cm):
         if self.stage!="human":raise ValueError("Take human control first")
         t=self.manual_target.copy();t[arm,axis]+=float(cm)/100
@@ -248,12 +308,12 @@ class Mentor:
         self.manual_target=t;self.jog_steps=10
     def resume_practice(self):
         if self.stage!="human":raise ValueError("Not in human correction")
-        self.stage="practice";self.method="pose";self.jog_steps=0;self.env.manual_grip=None;self.obs=self.env.observe();self.message="Resume the same episode with pose-aware control"
+        self.stage="practice";self.method="pose";self.jog_steps=0;self.env.manual_grip=None;self.env.manual_fingers=None;self.obs=self.env.observe();self.message="Resume the same episode with pose-aware control"
     def grip(self,arm,enabled):
         if self.stage!="human":raise ValueError("Take human control first")
         if self.env.manual_grip is None:self.env.manual_grip=self.obs["grip"].copy()
-        self.env.manual_grip[arm]=float(enabled);self.obs=self.env.observe()
-        self.jog_steps=1
+        self.env.manual_fingers=None;self.env.manual_grip[arm]=float(enabled);self.obs=self.env.observe()
+        self.jog_steps=10
     def retry(self):
         if self.stage!="help":raise ValueError("No pending help request")
         if len(self.practice)>=30:raise ValueError("Practice budget exhausted; start a new session")
@@ -272,7 +332,8 @@ class Mentor:
             help_request=getattr(self,"help_request",None),assistance=self.assistance,
             model_validation=self.model.validation if self.model is not None else None,
             current_step=self.env.step_count,remaining_auto_retries=self.auto_retry_remaining,reused_skill=self.reused,
-            verification=getattr(self,"verification",None))
+            verification=getattr(self,"verification",None),competency=self.competency() if hasattr(self,"task") else [],
+            trained_phases=list(self.bank.models) if self.bank else [],focus_phase=self.focus_phase)
         (self.out/"session.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     def close(self):
         self.pool.shutdown(wait=True,cancel_futures=True)
