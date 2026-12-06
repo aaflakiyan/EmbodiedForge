@@ -19,7 +19,7 @@ def segments(trace,s,a,nxt):
         phase=trace[i]["from_phase"];j=i+1
         while j<len(trace) and trace[j]["from_phase"]==phase:j+=1
         last=trace[j-1]
-        out.append(dict(phase=phase,success=bool(last["phase_completed"]),
+        out.append(dict(phase=phase,success=bool(last["phase_completed"] and not any(t.get("table_contact",False) for t in trace[i:j])),
              human=any(t["source"]=="human" for t in trace[i:j]),
              s=s[i:j],a=a[i:j],next=nxt[i:j],steps=j-i))
         i=j

@@ -224,7 +224,7 @@ class HandEnv(ContactEnv):
                     score+=.012*float(np.sum((rot[:,[0,2]]-want[:,[0,2]])**2))/horizon
         return dict(score=score+.001*float(np.sum(a*a)),contact=bool(hit),predicted_error_m=float(np.max(np.linalg.norm(e,axis=1))))
 
-    def step_task(self,action):
+    def step_task(self,action,allow_table_contact=False):
         a=np.asarray(action,float)
         if a.shape!=(14,) or not np.isfinite(a).all():raise ValueError("Invalid action")
         _,g=self.desired();self.grip=g.copy()
@@ -239,6 +239,11 @@ class HandEnv(ContactEnv):
         good=all(secure[i] for i in self.active)
         self.grasp_streak=self.grasp_streak+1 if good else 0
         close=all(np.linalg.norm(o["tips"][i]-o["targets"][i])<(.018 if self.phase in ("engage","close") else .028) for i in self.active)
+        if hit and allow_table_contact:
+            # During human teaching allow physical retreat, not phase advancement through collision.
+            self.grasp_streak=0;self.hold_steps=0;self.release_steps=0;self.done=False
+            if not np.isfinite(self.data.qpos).all():raise RuntimeError("Nonfinite physics state")
+            self.obs=o;return o,True
         if hit:self.failure="Robot-table contact"
         if self.phase=="clearance" and close:self.transition("approach")
         elif self.task=="button":

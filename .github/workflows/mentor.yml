@@ -8,6 +8,7 @@ on:
       - 'tests/test_skills.py'
       - 'embodiedforge/demo_review.py'
       - 'tests/test_demo_review.py'
+      - 'tests/test_manual_control.py'
       - 'embodiedforge/hands.py'
       - 'tests/test_hands.py'
       - 'tests/test_mentor.py'
@@ -33,7 +34,7 @@ jobs:
           python -m pip install -r requirements.txt
           python scripts/fetch_assets.py
       - name: Model training, command rejection and failure-to-help checks
-        run: python -m pytest -q tests/test_mentor.py tests/test_skills.py tests/test_demo_review.py
+        run: python -m pytest -q tests/test_mentor.py tests/test_skills.py tests/test_demo_review.py tests/test_manual_control.py
       - name: Native viewer, camera and human correction
         run: timeout 120s xvfb-run -a -s '-screen 0 1920x1080x24' env MUJOCO_GL=glfw python -m embodiedforge.mentor_ui --smoke
       - name: Independent replay GUI and scope selector

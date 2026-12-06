@@ -22,7 +22,7 @@ class Studio:
         self.session=None;self.running=False;self.closed=False
         self.instruction=tk.StringVar(value="press the button");self.status=tk.StringVar(value="Ready")
         self.detail=tk.StringVar(value="Choose a physical task and press Teach yourself.")
-        self.count=tk.StringVar(value="");self.arm=tk.StringVar(value="left");self.finger_joint=tk.StringVar(value="thumb_0")
+        self.count=tk.StringVar(value="");self.arm=tk.StringVar(value="left");self.finger_joint=tk.StringVar(value="thumb_0");self.arm_joint=tk.StringVar(value="shoulder_pitch");self.jog_increment=tk.DoubleVar(value=1.);self.manual_mode=tk.StringVar(value="assisted")
         self.height=tk.DoubleVar(value=80);self.attempts=tk.StringVar(value="5")
         self.steps=tk.StringVar(value="300");self.epochs=tk.StringVar(value="12");self.trials=tk.StringVar(value="2");self.reuse=tk.BooleanVar(value=True)
         self.last_summary=None;self.review_window=None;self.review_id=None;self._build()
@@ -66,11 +66,18 @@ class Studio:
         ttk.Button(p,text="Teach the difficult phase",command=self.take_human,style="Accent.TButton").pack(fill="x",pady=3)
         ttk.Button(p,text="Practise weak skill (2 attempts)",command=lambda:self.call("focus")).pack(fill="x")
         ttk.Button(p,text="Try two more autonomous episodes",command=self.retry).pack(fill="x")
+        ttk.Label(p,text="Manual assistance — simulation only").pack(anchor="w",pady=(5,0))
+        for mode,label in (("assisted","Assisted — predictive contact checks"),("direct","Direct — no predictive veto")):
+            ttk.Radiobutton(p,text=label,variable=self.manual_mode,value=mode,command=self.change_mode).pack(anchor="w")
+        ttk.Label(p,text="Direct still uses physics and motor limits. Table contact stops the jog, not the teaching session. Retreat with another command.",wraplength=440).pack(anchor="w")
+        ttk.Button(p,text="Stop jog / reset targets",command=lambda:self.call("stop_jog")).pack(fill="x",pady=3)
         row=ttk.Frame(p);row.pack(fill="x")
         for side in ("left","right"):ttk.Radiobutton(row,text=side.title(),variable=self.arm,value=side).pack(side="left",padx=6)
+        row=ttk.Frame(p);row.pack(fill="x")
+        ttk.Label(row,text="Jog distance (cm)").pack(side="left");ttk.Combobox(row,textvariable=self.jog_increment,values=(.2,.5,1.,2.,5.),state="readonly",width=7).pack(side="right")
         for axis,title in enumerate(("X forward","Y lateral","Z up")):
             row=ttk.Frame(p);row.pack(fill="x",pady=2)
-            for sign in (-1,1):ttk.Button(row,text=title+(" −1 cm" if sign<0 else " +1 cm"),command=lambda a=axis,s=sign:self.jog(a,s)).pack(side="left",fill="x",expand=True)
+            for sign in (-1,1):ttk.Button(row,text=title+(" −" if sign<0 else " +"),command=lambda a=axis,s=sign:self.jog(a,s)).pack(side="left",fill="x",expand=True)
         row=ttk.Frame(p);row.pack(fill="x")
         ttk.Button(row,text="Close fingers",command=lambda:self.grip(True)).pack(side="left",expand=True,fill="x")
         ttk.Button(row,text="Open fingers",command=lambda:self.grip(False)).pack(side="left",expand=True,fill="x")
@@ -78,6 +85,12 @@ class Studio:
         for axis,title in enumerate(("Roll X","Pitch Y","Yaw Z")):
             row=ttk.Frame(p);row.pack(fill="x")
             for sign in (-1,1):ttk.Button(row,text=title+(" −5°" if sign<0 else " +5°"),command=lambda a=axis,s=sign:self.rotate(a,s)).pack(side="left",expand=True,fill="x")
+        from .g1 import JOINTS
+        row=ttk.Frame(p);row.pack(fill="x",pady=4)
+        ttk.Label(p,text="Direct arm joint jog (works around IK limitations)").pack(anchor="w")
+        ttk.Combobox(row,textvariable=self.arm_joint,values=JOINTS,state="readonly",width=17).pack(side="left")
+        ttk.Button(row,text="−3°",command=lambda:self.arm_jog(-3)).pack(side="left",expand=True,fill="x")
+        ttk.Button(row,text="+3°",command=lambda:self.arm_jog(3)).pack(side="left",expand=True,fill="x")
         from .hands import FINGERS
         row=ttk.Frame(p);row.pack(fill="x",pady=4)
         ttk.Combobox(row,textvariable=self.finger_joint,values=FINGERS,state="readonly",width=12).pack(side="left")
@@ -140,7 +153,13 @@ class Studio:
         except Exception as e:messagebox.showerror("Control",str(e))
     def take_human(self):self.call("take_human")
     def retry(self):self.call("retry")
-    def jog(self,axis,sign):self.call("jog",0 if self.arm.get()=="left" else 1,axis,sign)
+    def change_mode(self):
+        self.call("set_manual_mode",self.manual_mode.get())
+        if self.session:self.manual_mode.set(self.session.manual_mode)
+    def arm_jog(self,degrees):
+        from .g1 import JOINTS
+        self.call("joint_jog",0 if self.arm.get()=="left" else 1,JOINTS.index(self.arm_joint.get()),degrees)
+    def jog(self,axis,sign):self.call("jog",0 if self.arm.get()=="left" else 1,axis,sign*self.jog_increment.get())
     def grip(self,enabled):self.call("grip",0 if self.arm.get()=="left" else 1,enabled)
     def rotate(self,axis,sign):self.call("rotate",0 if self.arm.get()=="left" else 1,axis,sign*5)
     def finger(self,delta):
@@ -194,8 +213,10 @@ class Studio:
         m=self.session
         if not m:return
         self.obs=m.obs;self.status.set(m.stage.upper()+" | "+self.env.phase.upper())
+        self.manual_mode.set(m.manual_mode)
         self.count.set(f"Practice: {len(m.practice)} recorded | Full training demos: {m.accepted_full_count()} | Evaluation: {len(m.evaluation)} | step {self.env.step_count}")
         text=m.message
+        if m.stage=="human":text+=f"\nManual mode: {m.manual_mode} | remaining jog steps: {m.jog_steps} | contact intervals: {m.manual_contacts}"
         if m.reused:text+="\nSkill memory: "+("loaded a previous qualified model" if "source" in m.reused else "not loaded: "+m.reused.get("error",""))
         if m.stage=="learning" and m.fit_progress:
             n,total,loss=m.fit_progress;text+=f"\nTraining epoch {n}/{total} | loss {loss:.5f}"
