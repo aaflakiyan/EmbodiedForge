@@ -245,13 +245,15 @@ class Studio:
             v=tk.BooleanVar(value=skill["eligible"]);flags[skill["id"]]=v
             label=f"{skill['phase']} | {'human-assisted' if skill['human'] else 'autonomous'} | {skill['steps']} steps | {'completed' if skill['success'] else 'incomplete'}"
             ttk.Checkbutton(p,text=label,variable=v,state="normal" if skill["eligible"] else "disabled").pack(anchor="w",pady=4)
-        def decide(decision):
+        def decide(decision,open_prism=False):
             try:
                 ids=[i for i,v in flags.items() if v.get()]
                 with self.native.guard():m.review_demo(decision,ids)
                 win.destroy();self.review_window=None;self.running=True;self.refresh()
+                if open_prism:self.prism()
             except Exception as exc:messagebox.showerror("Review",str(exc),parent=win)
         ttk.Button(p,text="Accept selected phases",command=lambda:decide("accept"),style="Accent.TButton").pack(fill="x",pady=6)
+        ttk.Button(p,text="Accept and open PRISM learning",command=lambda:decide("accept",True)).pack(fill="x",pady=3)
         ttk.Button(p,text="Reject and redo same scene",command=lambda:decide("redo")).pack(fill="x",pady=4)
         ttk.Button(p,text="Discard and continue",command=lambda:decide("discard")).pack(fill="x",pady=4)
         ttk.Label(p,text="Closing this window keeps the attempt pending. No training begins until you decide.",wraplength=500).pack(anchor="w",pady=6)

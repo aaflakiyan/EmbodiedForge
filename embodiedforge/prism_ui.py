@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import tkinter as tk
-from tkinter import ttk,messagebox
+from tkinter import ttk,messagebox,filedialog
 import numpy as np
 import torch
 from .prism import load_approved,Trial,train,limits,Policy
@@ -20,7 +20,7 @@ class Workbench:
         self.root=root;self.session=Path(session);self.task,self.records=load_approved(session)
         if not self.records:raise ValueError("No approved completed phases. Accept a human demonstration in Teacher first.")
         self.env=MentorEnv();self.out=self.session/"prism"/datetime.now().strftime("%Y%m%d-%H%M%S-%f");self.out.mkdir(parents=True)
-        self.policy=None;self.generated=[];self.results=[];self.trial=None;self.jobs=[];self.running=False;self.closed=False
+        self.policy=None;self.generated=[];self.results=[];self.trial=None;self.jobs=[];self.running=False;self.closed=False;self.auto=False
         self.pool=ThreadPoolExecutor(max_workers=1);self.future=None;self.progress="";self.obs=self.env.reset_task(self.task,.8,0)
         self.native=NativeViewport(self.env);self.monitor=GuidanceMonitor(root,self.env,self.camera)
         root.title("EmbodiedForge | PRISM learning");style_ui(root,1.);root.geometry("660x840")
@@ -37,6 +37,7 @@ class Workbench:
         ttk.Combobox(p,textvariable=self.scope,values=("Whole task",*phases(self.task)),state="readonly").pack(fill="x")
         for name,var in (("Scene seed",self.seed),("Table height cm",self.height),("Max control steps",self.steps),("Autonomous variations",self.n),("Training epochs",self.epochs)):
             row=ttk.Frame(p);row.pack(fill="x");ttk.Label(row,text=name).pack(side="left");ttk.Entry(row,textvariable=var,width=9).pack(side="right")
+        ttk.Button(p,text="Load trained PRISM checkpoint",command=self.load).pack(fill="x",pady=3)
         ttk.Button(p,text="1. Reproduce approved recording",command=lambda:self.run("recorded"),style="Accent.TButton").pack(fill="x",pady=4)
         ttk.Button(p,text="2. Practise verified variations",command=self.augment).pack(fill="x",pady=3)
         ttk.Button(p,text="3. Train arm + finger policy",command=self.fit).pack(fill="x",pady=3)
@@ -44,6 +45,7 @@ class Workbench:
         for method,label in (("chunk","4. Play learned"),("hybrid","Play hybrid"),("relative","Object-relative"),("pose","Classical")):
             ttk.Button(row,text=label,command=lambda m=method:self.run(m)).pack(side="left",expand=True,fill="x")
         ttk.Button(p,text="Compare on same fresh seed",command=self.compare).pack(fill="x",pady=3)
+        ttk.Button(p,text="Automatic practice → train → compare",command=self.automatic,style="Accent.TButton").pack(fill="x",pady=5)
         row=ttk.Frame(p);row.pack(fill="x")
         for label,fn in (("Pause",self.pause),("Continue",self.resume),("Step",self.step),("Stop batch",self.stop),("RGB-D",self.show_camera)):
             ttk.Button(row,text=label,command=fn).pack(side="left",expand=True,fill="x")
@@ -69,19 +71,32 @@ class Workbench:
         if method in ("chunk","hybrid") and not self.policy:raise ValueError("Train first")
         with self.native.guard():self.trial=Trial(self.env,self.task,self.records,method,seed,height,steps,scope,self.policy,source)
         self.obs=self.trial.o;self.augmenting=augment;self.running=True
+    def load(self):
+        if self.future:return
+        path=filedialog.askopenfilename(filetypes=[("PRISM checkpoint","*.pt")])
+        if path:
+            try:
+                d=torch.load(path,map_location="cpu",weights_only=True)
+                if d.get("task")!=self.task:raise ValueError("Checkpoint is for another task")
+                self.stop();self.policy=Policy(d);self.status.set("Loaded "+str(path))
+            except Exception as e:messagebox.showerror("Checkpoint",str(e))
+    def automatic(self):
+        if self.future:return
+        self.auto=True;self.augment(automatic=True)
     def run(self,method):
         try:
-            h,s,n,p=self.config();self.jobs=[]
+            h,s,n,p=self.config();self.jobs=[];self.auto=False
             self.begin(method,s,h,n,p,self.source.get() if method in ("recorded","relative","hybrid") else None)
         except Exception as e:messagebox.showerror("Run",str(e))
-    def augment(self):
+    def augment(self,automatic=False):
         try:
+            self.auto=bool(automatic)
             h,s,n,p=self.config();k=int(self.n.get())
             if not 1<=k<=50:raise ValueError("Choose 1–50 variations")
             # Separate training variation seeds from fresh evaluation seeds.
             self.jobs=[("relative",1000+i,float(np.clip(h+(.0,.01,-.01,.02,-.02)[i%5],.70,.94)),n,p,self.source.get(),True) for i in range(k)]
             self.next_job()
-        except Exception as e:messagebox.showerror("Practice",str(e))
+        except Exception as e:self.auto=False;messagebox.showerror("Practice",str(e))
     def compare(self):
         try:
             h,s,n,p=self.config()
@@ -91,20 +106,22 @@ class Workbench:
         except Exception as e:messagebox.showerror("Compare",str(e))
     def next_job(self):
         if self.jobs:self.begin(*self.jobs.pop(0))
-        else:self.running=False
-    def fit(self):
+        else:
+            self.running=False
+            if self.auto:self.fit(automatic=True)
+    def fit(self,automatic=False):
         if self.future:return
         try:
             epochs=int(self.epochs.get())
             if not 1<=epochs<=300:raise ValueError("Choose 1–300 epochs")
-            self.stop();lo,hi=limits(self.env)
+            self.stop();self.auto=bool(automatic);lo,hi=limits(self.env)
             data=list(self.records)+list(self.generated)
             self.future=self.pool.submit(train,data,lo,hi,epochs,0,lambda p,i,n,l:setattr(self,"progress",f"{p} | epoch {i}/{n} | loss {l:.5f}"))
         except Exception as e:messagebox.showerror("Training",str(e))
     def pause(self):self.running=False
     def resume(self):
         if self.trial and not self.trial.done and not self.future:self.running=True
-    def stop(self):self.running=False;self.jobs=[]
+    def stop(self):self.running=False;self.jobs=[];self.auto=False
     def step(self):
         self.pause()
         if self.trial and not self.trial.done:self.advance()
@@ -135,8 +152,9 @@ class Workbench:
             if self.future and self.future.done():
                 f=self.future;self.future=None;d=f.result()
                 d["task"]=self.task;torch.save(d,self.out/"prism.pt");self.policy=Policy(d)
-                (self.out/"training.json").write_text(json.dumps({p:{k:r[k] for k in ("loss","segments","human_steps","steps")} for p,r in d["bank"].items()},indent=2))
+                (self.out/"training.json").write_text(json.dumps({p:{k:r[k] for k in ("loss","segments","human_steps","steps","approved_segments","generated_segments")} for p,r in d["bank"].items()},indent=2))
                 self.trial=None;self.status.set("Training finished — play learned policy on a fresh seed")
+                if self.auto:self.auto=False;self.compare()
             if self.running and self.trial and not self.trial.done:self.advance()
             self.refresh();self.native.draw()
         except Exception as e:self.running=False;self.jobs=[];self.status.set(str(e))
@@ -145,9 +163,22 @@ class Workbench:
         self.closed=True;self.running=False;self.pool.shutdown(wait=True,cancel_futures=True);self.native.close();self.monitor.close();self.env.close();self.root.destroy()
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--session",required=True);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--session",required=True);p.add_argument("--smoke",action="store_true");a=p.parse_args()
     enable_dpi();root=tk.Tk()
-    try:Workbench(root,a.session)
-    except Exception as e:messagebox.showerror("PRISM",str(e));root.destroy();return
+    try:app=Workbench(root,a.session)
+    except Exception as e:
+        if a.smoke:raise
+        messagebox.showerror("PRISM",str(e));root.destroy();return
+    errors=[]
+    if a.smoke:
+        def check():
+            try:
+                app.run("recorded");app.pause();app.step();assert app.trial.env.step_count==1
+                app.show_camera();root.update_idletasks();app.camera();assert app.monitor.last is not None
+                print("PRISM replay controls and RGB-D passed",flush=True)
+            except Exception as e:errors.append(e)
+            finally:app.close()
+        root.after(500,check)
     root.mainloop()
+    if errors:raise errors[0]
 if __name__=="__main__":main()

@@ -7,7 +7,8 @@ def test_approved_physical_replay_and_full_action_training(tmp_path):
     e=MentorEnv();m=Mentor(e,tmp_path/"session",3,80,1,1)
     try:
         m.start("move the orange block to the green goal")
-        for _ in range(45):
+        m.take_human();m.grip(0,False);m.advance();m.stop_jog();m.resume_practice()
+        for _ in range(60):
             m.advance()
             if e.phase!="clearance":break
         assert e.phase=="approach" and not e.failure
@@ -17,6 +18,7 @@ def test_approved_physical_replay_and_full_action_training(tmp_path):
         m.review_demo("accept",ids)
         task,rs=load_approved(m.out)
         assert len(rs)==1 and rs[0]["a"].shape[1]==28 and rs[0]["rotation"].shape[1:]==(2,3,3)
+        assert rs[0]["human"].sum()>=1
         r=rs[0];t=Trial(e,task,rs,"recorded",r["seed"],r["height"],80,"clearance",source=r["source"])
         for _ in range(80):
             t.step()
@@ -26,8 +28,10 @@ def test_approved_physical_replay_and_full_action_training(tmp_path):
         a=p.chunk("clearance",r["s"][0]);assert a.shape==(CHUNK,28) and np.isfinite(a).all()
         assert np.all(a>=lo-1e-6) and np.all(a<=hi+1e-6)
         t=Trial(e,task,rs,"chunk",20000,.8,2,"clearance",p)
+        from embodiedforge.mentor_models import state
+        expected=p.chunk("clearance",state(e,t.o))[0,14:]
         t.step();assert t.trace[0]["method"]=="chunk"
-        assert np.allclose(e.data.ctrl[e.hand_a].ravel(),a[0,14:],atol=1e-5) or np.isfinite(e.data.ctrl[e.hand_a]).all()
+        assert np.allclose(e.data.ctrl[e.hand_a].ravel(),expected,atol=1e-5)
     finally:m.close();e.close()
 
 def test_human_weight_and_finger_targets():

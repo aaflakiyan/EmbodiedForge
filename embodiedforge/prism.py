@@ -87,7 +87,8 @@ def train(records,lo,hi,epochs=40,seed=0,progress=None):
                 total+=float(loss.detach())*len(idx)
             if progress:progress(phase,ep+1,epochs,total/len(x))
         bank[phase]=dict(weights=net.state_dict(),mean=mean,scale=scale,loss=total/len(x),segments=len(rs),
-            human_steps=sum(int(r["human"].sum()) for r in rs),steps=sum(len(r["a"]) for r in rs))
+            human_steps=sum(int(r["human"].sum()) for r in rs),steps=sum(len(r["a"]) for r in rs),
+            approved_segments=sum(r.get("origin")=="approved" for r in rs),generated_segments=sum(r.get("origin")=="generated" for r in rs))
     return dict(protocol=PROTOCOL,lo=torch.tensor(lo,dtype=torch.float32),hi=torch.tensor(hi,dtype=torch.float32),bank=bank)
 
 class Policy:
@@ -137,6 +138,8 @@ class Trial:
         self.source=source
         pool=[r for r in records if source is None or r["source"]==source]
         if not pool:raise ValueError("No approved records")
+        if method=="recorded" and scope is None and (source is None or not all(r["full"] for r in pool)):
+            raise ValueError("Exact whole-task replay requires one approved complete recording. Select a phase instead.")
         self.pool=pool
         self.profile=pool[0]["profile"] if method=="recorded" else 0
         env.profile=PROFILES[self.profile];self.o=env.reset_task(task,height,seed);self.phase=None
@@ -167,7 +170,7 @@ class Trial:
             a=reference(self.r,e,o,self.index,self.offset,method=="relative")
         elif method in ("chunk","hybrid"):
             if not self.queue:self.queue=list(self.policy.chunk(p,state(e,o))[:2])
-            a=self.queue.pop(0)
+            a=self.queue.pop(0).copy()
             if method=="hybrid" and self.r is not None:
                 # Blend only arm increments; learned finger targets remain intact.
                 ref=reference(self.r,e,o,min(self.index,len(self.r["a"])-1),self.offset,True)
@@ -178,7 +181,7 @@ class Trial:
         e.manual_fingers=a[14:].reshape(2,7).copy()
         self.o,hit=e.step_task(a[:14])
         after=state(e,self.o);self.index+=1
-        self.trace.append(dict(step=e.step_count,phase=p,next_phase=e.phase,method=method,prefix=prefix,contact=bool(hit),finger_force_n=self.o["finger_force"].tolist()))
+        self.trace.append(dict(step=e.step_count,phase=p,next_phase=e.phase,method=method,prefix=prefix,contact=bool(hit),finger_force_n=self.o["finger_force"].tolist(),finger_motor_targets=e.data.ctrl[e.hand_a].ravel().tolist()))
         self.segment.append((before,a.copy(),after))
         completed=bool(not hit and not e.failure and (e.done or e.phase!=p) and (p!="release" or not np.any(self.o["finger_force"]>.04)))
         if completed:
