@@ -107,11 +107,14 @@ class Mentor:
                     self.train_seed=int(meta["next_train_seed"]);self.eval_seed_base=int(meta["next_eval_seed"])
                     if not 0<=self.train_seed<9900 or self.eval_seed_base<10000:raise ValueError("Invalid skill seed allocation")
                     self.model=Learner.load(folder/"model.pt")
+                    if (folder/"skills.pt").is_file():
+                        self.bank=SkillBank.load(folder/"skills.pt",self.task)
+                        for model in self.bank.models.values():model.validation["rank_enabled"]=False
                     # Previous calibration may not apply to the new scene; recalibrate before learned ranking.
                     self.model.validation["rank_enabled"]=False
                     self.reused=dict(source=meta["source"],prior_verification=meta["verification"])
                 except Exception as exc:
-                    self.model=None;self.train_seed=0;self.eval_seed_base=10000
+                    self.model=None;self.bank=None;self.train_seed=0;self.eval_seed_base=10000
                     self.reused=dict(error=str(exc))
         self.begin_practice()
         self.capability=capabilities(self.env,self.obs);self.save()
@@ -119,7 +122,7 @@ class Mentor:
         self.seed=int(seed);self.profile=int(profile);self.method=method;self.stage=stage
         self.env.profile=PROFILES[profile];self.env.manual_grip=None
         self.obs=self.env.reset_task(self.task,self.height,seed)
-        self.trace=[];self.ss=[];self.aa=[];self.nn=[];self.sources=[];self.grips=[];self.phase_steps=0
+        self.trace=[];self.ss=[];self.aa=[];self.nn=[];self.sources=[];self.grips=[];self.finger_commands=[];self.phase_steps=0
         self.manual_target=None;self.manual_rotation=None;self.jog_steps=0
         self.info={}
         self.message=f"{stage}: {self.method} / {self.env.profile['name']} / seed {seed}"
@@ -127,7 +130,7 @@ class Mentor:
         i=len(self.practice)
         # Failure-specific retry: placement failure requests object-centric feedback.
         p=0 if i==0 else 3 if self.practice[-1]["phase"] in ("carry","lower","release") else i%3
-        m="hybrid" if self.model is not None and i%2==0 else "pose" if i%3!=2 else "predictive"
+        m="hybrid" if (self.model is not None or (self.bank and self.bank.models)) and i%2==0 else "pose" if i%3!=2 else "predictive"
         self.begin(self.train_seed,p,m,"practice");self.train_seed+=1
         if self.focus_phase:self.message+=" | focus: "+self.focus_phase
     def competency(self):return competency(self.task,self.skill_records)
@@ -143,14 +146,17 @@ class Mentor:
         np.savez_compressed(self.out/filename,states=np.asarray(self.ss,np.float32).reshape(-1,87),
                             actions=np.asarray(self.aa,np.float32).reshape(-1,14),
                             next_states=np.asarray(self.nn,np.float32).reshape(-1,87),
-                            sources=np.asarray(self.sources,dtype=str),grip_commands=np.asarray(self.grips,np.float32).reshape(-1,2),metadata=json.dumps(row))
+                            sources=np.asarray(self.sources,dtype=str),grip_commands=np.asarray(self.grips,np.float32).reshape(-1,2),finger_commands=np.asarray(self.finger_commands,np.float32).reshape(-1,14),metadata=json.dumps(row))
         row["data"]=filename;row["trace"]=self.trace
         row["human_steps"]=sum(s=="human" for s in self.sources)
         row["focus_phase"]=self.focus_phase if group=="practice" else None
         if group=="practice":
             self.practice.append(row)
             ss=np.asarray(self.ss,np.float32).reshape(-1,87);aa=np.asarray(self.aa,np.float32).reshape(-1,14);nn=np.asarray(self.nn,np.float32).reshape(-1,87)
-            new=segments(self.trace,ss,aa,nn);self.skill_records.extend(new)
+            new=segments(self.trace,ss,aa,nn)
+            if self.env.failure and (not new or new[-1]["phase"]!=self.env.phase):
+                new.append(dict(phase=self.env.phase,success=False,human=self.stage=="human",s=ss[:0],a=aa[:0],next=nn[:0],steps=0))
+            self.skill_records.extend(new)
             row["skills"]=[{k:v for k,v in r.items() if k not in ("s","a","next")} for r in new]
             self.episodes.append(dict(s=np.asarray(self.ss,np.float32).reshape(-1,87),a=np.asarray(self.aa,np.float32).reshape(-1,14),
                 next=np.asarray(self.nn,np.float32).reshape(-1,87),success=ok))
@@ -163,7 +169,7 @@ class Mentor:
             if self.focus_remaining:self.begin_practice()
             else:
                 self.focus_phase=None
-                self.start_fit(partial=True)
+                self.start_fit(partial=sum(r["success"] for r in self.practice)<2)
         elif len(self.practice)<self.attempts:
             self.begin_practice()
         elif sum(r["success"] for r in self.practice)>=2 and len(self.practice)>=3:
@@ -200,7 +206,9 @@ class Mentor:
                 qualified=bool(counts["hybrid"]==self.trials and counts["hybrid"]>=max(counts["pose"],counts["predictive"])))
             if self.verification["qualified"]:
                 self.stage="complete";self.message="Hybrid passed the configured held-out trials; not proof of general superiority"
-                self.model.save(self.out/"qualified.pt");self.publish();self.save()
+                self.model.save(self.out/"qualified.pt")
+                if self.bank and self.bank.models:self.bank.save(self.out/"qualified-skills.pt")
+                self.publish();self.save()
             else:
                 bad=next((r for r in rows if r["method"]=="hybrid" and not r["success"]),rows[-1])
                 if self.auto_retry_remaining and len(self.practice)<28:
@@ -212,7 +220,9 @@ class Mentor:
         if self.stage!="learning" or not self.future.done():return
         try:self.bank,new_model=self.future.result()
         except Exception as exc:self.request_help(dict(phase="learning",reason=str(exc),hint="Insufficient reliable learning data. Record another successful practice episode."));return
-        if self.bank.models:self.bank.save(self.out/"skills.pt")
+        if self.bank.models:
+            self.bank.save(self.out/"skills.pt")
+            self.bank.save(self.out/f"candidate-{self.cycle}-skills.pt")
         if new_model is not None:self.model=new_model
         if self.fit_kind=="partial":
             self.help_for_weakness();return
@@ -228,9 +238,9 @@ class Mentor:
             stable=all(np.linalg.norm(self.env.data.qvel[self.env.free_v[n]:self.env.free_v[n]+3])<.06 for n in set(self.env.objects.values()))
             if not stable or any(self.obs["contact"][i] for i in self.env.active):self.env.done=False
         after=state(self.env,self.obs)
-        self.ss.append(before);self.aa.append(np.asarray(a,np.float32));self.nn.append(after);self.sources.append(source);self.grips.append(command_grip)
+        self.ss.append(before);self.aa.append(np.asarray(a,np.float32));self.nn.append(after);self.sources.append(source);self.grips.append(command_grip);self.finger_commands.append(self.env.data.ctrl[self.env.hand_a].copy().ravel())
         self.trace.append(dict(step=self.env.step_count,from_phase=old_phase,phase=self.env.phase,phase_completed=bool(not self.env.failure and (self.env.done or self.env.phase!=old_phase) and (old_phase!="release" or not np.any(self.obs["finger_force"]>.04))),source=source,selected=info["selected"],
-            force_n=self.obs["force"].tolist(),contact=self.obs["contact"].tolist(),error_m=np.linalg.norm(self.obs["tips"]-self.obs["targets"],axis=1).tolist(),
+            force_n=self.obs["force"].tolist(),contact=self.obs["contact"].tolist(),finger_force_n=self.obs["finger_force"].tolist(),error_m=np.linalg.norm(self.obs["tips"]-self.obs["targets"],axis=1).tolist(),
             scores=info["scores"]))
     def advance(self):
         if self.stage=="learning":self.poll_fit();return
@@ -246,7 +256,10 @@ class Mentor:
             self.jog_steps-=1
             if info["blocked"]:
                 self.message="Jog rejected by prediction. Choose a different direction.";self.jog_steps=0;return
+            phase_before=self.env.phase
             self.record_step(a,info,"human")
+            if self.env.phase!=phase_before:
+                self.jog_steps=0;self.message="Phase advanced. Return control or continue teaching."
         else:
             model=self.model
             if self.method=="hybrid" and self.bank is not None:model=self.bank.get(self.env.phase) or model
@@ -323,6 +336,9 @@ class Mentor:
         if not self.library:return
         folder=self.library/self.task;folder.mkdir(parents=True,exist_ok=True)
         tmp=folder/"model.tmp";self.model.save(tmp);tmp.replace(folder/"model.pt")
+        if self.bank and self.bank.models:
+            tmp=folder/"skills.tmp";self.bank.save(tmp);tmp.replace(folder/"skills.pt")
+        elif (folder/"skills.pt").exists():(folder/"skills.pt").unlink()
         meta=dict(protocol=PROTOCOL,task=self.task,source=str(self.out.resolve()),verification=self.verification,
                   next_train_seed=self.train_seed,next_eval_seed=max(r["seed"] for r in self.evaluation)+100)
         p=folder/"manifest.tmp";p.write_text(json.dumps(meta,indent=2),encoding="utf-8");p.replace(folder/"manifest.json")

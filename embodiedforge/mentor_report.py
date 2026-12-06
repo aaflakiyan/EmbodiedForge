@@ -11,6 +11,10 @@ def write(out):
         for row in r[key]:
             h+="<tr>"+"".join("<td>"+escape(str(row.get(k,"")))+"</td>" for k in ("seed","method","success","phase","steps","human_steps","reason"))+"</tr>"
         h+="</table>"
+    h+="<h2>Phase competency (practice only)</h2><table><tr><th>Phase</th><th>Autonomous</th><th>Human-assisted</th><th>Status</th></tr>"
+    for s in r.get("competency",[]):
+        h+="<tr>"+"".join("<td>"+escape(str(v))+"</td>" for v in (s["phase"],str(s["successes"])+"/"+str(s["attempts"]),str(s["assisted_successes"])+"/"+str(s["assisted_attempts"]),s["status"]))+"</tr>"
+    h+="</table><p>Unreached phases are not failures. These are supervisor-confirmed phase transitions, not independent guarantees of mastery. Trained phase models: "+escape(", ".join(r.get("trained_phases",[])))+"</p>"
     for k in ("capability","model_validation","verification","help_request","reused_skill"):
         h+="<h2>"+k.replace("_"," ").title()+"</h2><pre>"+escape(json.dumps(r.get(k),indent=2))+"</pre>"
     h+="<p>Evaluation is held out from training. Hybrid qualification is a finite configured trial result, not proof of superiority. Camera overlays are diagnostic; object geometry is privileged in this prototype.</p></html>"

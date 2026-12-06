@@ -1,9 +1,9 @@
 """One-screen autonomous robot teacher. Native MuJoCo + live sensor guidance."""
-import argparse,json,time
+import argparse,json,time,subprocess,sys
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk,messagebox
+from tkinter import ttk,messagebox,filedialog
 import numpy as np
 import webbrowser
 from .mentor import Mentor,MentorEnv,TASKS,ALIASES
@@ -22,7 +22,7 @@ class Studio:
         self.session=None;self.running=False;self.closed=False
         self.instruction=tk.StringVar(value="press the button");self.status=tk.StringVar(value="Ready")
         self.detail=tk.StringVar(value="Choose a physical task and press Teach yourself.")
-        self.count=tk.StringVar(value="");self.arm=tk.StringVar(value="left")
+        self.count=tk.StringVar(value="");self.arm=tk.StringVar(value="left");self.finger_joint=tk.StringVar(value="thumb_0")
         self.height=tk.DoubleVar(value=80);self.attempts=tk.StringVar(value="5")
         self.steps=tk.StringVar(value="300");self.epochs=tk.StringVar(value="12");self.trials=tk.StringVar(value="2");self.reuse=tk.BooleanVar(value=True)
         self.last_summary=None;self._build()
@@ -56,9 +56,15 @@ class Studio:
         ttk.Label(p,textvariable=self.status,style="Metric.TLabel",wraplength=440).pack(anchor="w",pady=3)
         ttk.Label(p,textvariable=self.count,wraplength=440).pack(anchor="w")
         ttk.Label(p,textvariable=self.detail,wraplength=440,justify="left").pack(anchor="w",pady=5)
-        self.log=tk.Text(p,height=9,width=36,wrap="word",bg="#172637",fg="#e2e8f0");self.log.pack(fill="x")
+        ttk.Label(p,text="Skill competency — completed / attempted (autonomous)",wraplength=440).pack(anchor="w")
+        self.skills=ttk.Treeview(p,columns=("phase","auto","human","status"),show="headings",height=9)
+        for k,title,w in (("phase","Phase",95),("auto","Auto",55),("human","Human",55),("status","Status",130)):
+            self.skills.heading(k,text=title);self.skills.column(k,width=w)
+        self.skills.pack(fill="x",pady=4)
+        self.log=tk.Text(p,height=7,width=36,wrap="word",bg="#172637",fg="#e2e8f0");self.log.pack(fill="x")
         ttk.Label(p,text="3. Human help, only when needed",style="Section.TLabel").pack(anchor="w",pady=(8,0))
         ttk.Button(p,text="Teach the difficult phase",command=self.take_human,style="Accent.TButton").pack(fill="x",pady=3)
+        ttk.Button(p,text="Practise weak skill (2 attempts)",command=lambda:self.call("focus")).pack(fill="x")
         ttk.Button(p,text="Try two more autonomous episodes",command=self.retry).pack(fill="x")
         row=ttk.Frame(p);row.pack(fill="x")
         for side in ("left","right"):ttk.Radiobutton(row,text=side.title(),variable=self.arm,value=side).pack(side="left",padx=6)
@@ -68,9 +74,19 @@ class Studio:
         row=ttk.Frame(p);row.pack(fill="x")
         ttk.Button(row,text="Close fingers",command=lambda:self.grip(True)).pack(side="left",expand=True,fill="x")
         ttk.Button(row,text="Open fingers",command=lambda:self.grip(False)).pack(side="left",expand=True,fill="x")
+        ttk.Label(p,text="Wrist orientation — world axes (5° increments)").pack(anchor="w",pady=(5,0))
+        for axis,title in enumerate(("Roll X","Pitch Y","Yaw Z")):
+            row=ttk.Frame(p);row.pack(fill="x")
+            for sign in (-1,1):ttk.Button(row,text=title+(" −5°" if sign<0 else " +5°"),command=lambda a=axis,s=sign:self.rotate(a,s)).pack(side="left",expand=True,fill="x")
+        from .hands import FINGERS
+        row=ttk.Frame(p);row.pack(fill="x",pady=4)
+        ttk.Combobox(row,textvariable=self.finger_joint,values=FINGERS,state="readonly",width=12).pack(side="left")
+        ttk.Button(row,text="−0.1 rad",command=lambda:self.finger(-.1)).pack(side="left",expand=True,fill="x")
+        ttk.Button(row,text="+0.1 rad",command=lambda:self.finger(.1)).pack(side="left",expand=True,fill="x")
         ttk.Button(p,text="Return control and learn from correction",command=self.return_control).pack(fill="x",pady=5)
         ttk.Label(p,text="4. Inspect final evidence",style="Section.TLabel").pack(anchor="w",pady=(6,0))
         ttk.Button(p,text="Open session report",command=self.open_report).pack(fill="x")
+        ttk.Button(p,text="Play learned policy / compare",command=self.play).pack(fill="x",pady=4)
         ttk.Label(p,text="Fixed-pelvis G1, articulated three-finger hands and privileged object geometry. Structured learned predictor, not a pretrained foundation WAM.",wraplength=440,style="Muted.TLabel").pack(anchor="w",pady=8)
     def help(self):
         messagebox.showinfo("Quick start","Choose a task and Teach yourself. The robot practises with alternative controller profiles, records real transitions, trains a small world/action model and compares held-out performance. If it asks for help, Teach the difficult phase replays a fresh practice episode to that phase. Jog the selected hand or operate its gripper, then Return control. Training excludes failed action demonstrations but uses their dynamics transitions. RGB-D opens real camera views. Inspect the report for measured outcomes.",parent=self.root)
@@ -111,6 +127,7 @@ class Studio:
         if self.session:
             self.running=False;self.session.close();self.session=None
         self.last_summary=None;self.status.set("Ready");self.detail.set("Choose a task.");self.count.set("");self.log.delete("1.0","end")
+        for item in self.skills.get_children():self.skills.delete(item)
     def call(self,fn,*args):
         if self.session is None:return
         try:
@@ -121,6 +138,22 @@ class Studio:
     def retry(self):self.call("retry")
     def jog(self,axis,sign):self.call("jog",0 if self.arm.get()=="left" else 1,axis,sign)
     def grip(self,enabled):self.call("grip",0 if self.arm.get()=="left" else 1,enabled)
+    def rotate(self,axis,sign):self.call("rotate",0 if self.arm.get()=="left" else 1,axis,sign*5)
+    def finger(self,delta):
+        from .hands import FINGERS
+        self.call("finger",0 if self.arm.get()=="left" else 1,FINGERS.index(self.finger_joint.get()),delta)
+    def play(self):
+        from .mentor import compile_task
+        try:task=self.session.task if self.session else compile_task(self.instruction.get())["task"]
+        except Exception as exc:messagebox.showerror("Task",str(exc));return
+        path=None
+        if self.session:
+            for p in [self.session.out/"qualified.pt",self.session.out/f"candidate-{self.session.cycle}.pt",self.session.out/"skills.pt"]:
+                if p.is_file():path=str(p);break
+        if path is None:path=filedialog.askopenfilename(filetypes=[("Checkpoint","*.pt")])
+        if path:
+            self.running=False
+            subprocess.Popen([sys.executable,"-m","embodiedforge.skill_player","--task",task,"--checkpoint",path])
     def return_control(self):self.call("resume_practice")
     def refresh(self):
         m=self.session
@@ -141,6 +174,9 @@ class Studio:
         if m.stage=="complete":text+="\n"+str(m.verification["counts"])
         if m.obs is not None:text+="\nOpposing finger contact L/R: "+str(m.obs["secure_grasp"].tolist())+"\nThumb / middle / index force (N): "+str(m.obs["finger_force"].round(2).tolist())
         self.detail.set(text)
+        for item in self.skills.get_children():self.skills.delete(item)
+        for row in m.competency():
+            self.skills.insert("","end",values=(row["phase"],f"{row['successes']}/{row['attempts']}",f"{row['assisted_successes']}/{row['assisted_attempts']}",row["status"]+(" · model" if m.bank and m.bank.get(row["phase"]) else "")))
         key=(m.stage,m.message,len(m.practice),len(m.evaluation))
         if key!=self.last_summary:
             self.log.insert("end",m.stage.upper()+" — "+m.message+"\n");self.log.see("end");self.last_summary=key

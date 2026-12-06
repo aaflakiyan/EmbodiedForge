@@ -17,3 +17,11 @@ Headless:
 ```bash
 python -m embodiedforge.mentor_run --task "press the button" --out runs/first-mentor --attempts 5 --epochs 12 --trials 2
 ```
+
+## Skill-level practice and policy playback
+
+The competency table reports autonomous completed/attempted phase transitions and human-assisted counts separately. Unreached stages are unattempted. A successful phase from a failed full episode can train its own arm/world model, with at least three phase segments and two successful ones; an entire successful segment is held out. These are supervisor-confirmed transitions, not a formal mastery or safety guarantee. The weakest observed autonomous phase is selected using a smoothed success rate; the robot replays the preceding phases in fresh practice episodes and stops after completing the focused phase. Two automatic focused attempts are allowed before requesting assistance; further focused attempts can be requested explicitly. No object or robot state is teleported during practice. The hybrid uses phase models where available and falls back to the full model or physics; full learned-only evaluation uses the full-task model. Partial models are saved as skills.pt even without a successful full task. Full qualification remains based on complete held-out tasks.
+
+Teach the difficult phase now supports 1 cm Cartesian movement, 5 degree world-axis wrist rotation, open/close and individual finger joint jogs (0.1 rad). Human actions and actual finger motor commands are recorded, but the neural actor still learns arm increments only. Manual overrides use contact prediction and are cleared when returning to autonomy.
+
+Click Play learned policy / compare or launch `python -m embodiedforge.skill_player --task pick_left`. Load skills.pt or a candidate/qualified checkpoint. The player does not train. Select a controller and Reset/Run; Compare all four runs matched sequential trials. A learned-only replay of a partial bank stops at the first missing phase, while hybrid explicitly falls back to physics. Export JSON records actual outcomes and selected actions. Do not mistake a saved partial skill for a qualified task. Old suction checkpoints are incompatible. The physical grasping acceptance gate remains failed until end-to-end grasping is demonstrated.
