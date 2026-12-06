@@ -74,14 +74,14 @@ def run(folder,out,source=None,scope=None,height=None,variations=5,epochs=40,tri
         if scope or all(r["full"] for r in pool):
             record(collect(Trial(e,task,rs,"recorded",pool[0]["seed"],height,steps,scope,source=source)),"reproduction")
         start_aug=time.perf_counter()
-        jobs=[("relative",1000+i,float(np.clip(height+(.0,.01,-.01,.02,-.02)[i%5],.70,.94)),steps,scope,source,"nominal") for i in range(variations)]
+        jobs=[("relative" if i%2==0 else "adaptive",1000+i,float(np.clip(height+(.0,.01,-.01,.02,-.02)[i%5],.70,.94)),steps,scope,source,"nominal") for i in range(variations)]
         for row,segments in batches(e,task,rs,None,jobs,workers):
             record(row,"augmentation")
             if row["success"]:generated.extend(r for r in segments if scope is None or r["phase"]==scope)
         aug_wall=time.perf_counter()-start_aug
         for i,r in enumerate(generated):
             np.savez_compressed(out/f"variation-{i:03d}.npz",states=r["s"],actions=r["a"],next_states=r["next"],phase=r["phase"],seed=r["seed"],height=r["height"])
-        lo,hi=limits(e);start=time.perf_counter();d=train(rs+generated,lo,hi,epochs,extra_methods=tuple(m for m in methods if m in ("nearest","bc","transformer","diffusion")));d["task"]=task;policy=Policy(d)
+        lo,hi=limits(e);start=time.perf_counter();d=train(rs+generated,lo,hi,epochs,extra_methods=tuple(m for m in methods if m in ("nearest","bc","transformer","act","diffusion")));d["task"]=task;policy=Policy(d)
         torch.save(d,out/"prism.pt")
         provenance=dict(task=task,scope=scope,source=source,approved_segments=len(rs),generated_segments=len(generated),
             training_wall_seconds=time.perf_counter()-start,augmentation_wall_seconds=aug_wall,workers=workers,epochs=epochs,

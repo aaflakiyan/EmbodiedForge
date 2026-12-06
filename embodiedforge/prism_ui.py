@@ -22,14 +22,14 @@ class Workbench:
         self.root=root;self.session=Path(session);self.task,self.records=load_approved(session)
         if not self.records:raise ValueError("No approved completed phases. Accept a human demonstration in Teacher first.")
         self.env=MentorEnv();self.out=self.session/"prism"/datetime.now().strftime("%Y%m%d-%H%M%S-%f");self.out.mkdir(parents=True)
-        self.policy=None;self.generated=[];self.results=[];self.trial=None;self.jobs=[];self.running=False;self.closed=False;self.auto=False;self.variation_seed=1000;self.eval_seed=20000
+        self.policy=None;self.generated=[];self.results=[];self.trial=None;self.jobs=[];self.running=False;self.closed=False;self.auto=False;self.auto_reproduce=False;self.variation_seed=1000;self.eval_seed=20000
         self.pool=ThreadPoolExecutor(max_workers=1);self.future=None;self.progress="";self.obs=self.env.reset_task(self.task,.8,0)
         self.native=NativeViewport(self.env);self.monitor=GuidanceMonitor(root,self.env,self.camera)
         root.title("EmbodiedForge | PRISM learning");style_ui(root,1.);root.geometry("660x840")
         self.source=tk.StringVar(value=self.records[-1]["source"]);self.scope=tk.StringVar(value=self.records[-1]["phase"])
         self.seed=tk.StringVar();self.height=tk.StringVar();self.epochs=tk.StringVar(value="40");self.n=tk.StringVar(value="5");self.steps=tk.StringVar(value="1000")
         self.status=tk.StringVar(value="Ready");self.method=tk.StringVar(value="adaptive");self.detail=tk.StringVar()
-        self.condition=tk.StringVar(value="nominal");self.method_label=tk.StringVar(value=METHODS["adaptive"]);self.compare_flags={k:tk.BooleanVar(value=True) for k in COMPARE}
+        self.condition=tk.StringVar(value="nominal");self.method_label=tk.StringVar(value=METHODS["adaptive"]);self.compare_flags={k:tk.BooleanVar(value=k in ("pose","relative","nearest","bc","chunk","adaptive")) for k in COMPARE}
         p=ScrollPage(root);p.pack(fill="both",expand=True,padx=10,pady=8);p=p.body
         ttk.Label(p,text="PRISM | Learn from me",style="Title.TLabel").pack(anchor="w")
         ttk.Label(p,text="Approved human data → physical replay → verified variations → arm and finger learning",wraplength=570).pack(anchor="w")
@@ -55,6 +55,9 @@ class Workbench:
         group=ttk.LabelFrame(p,text="Include in matched comparison");group.pack(fill="x",pady=3)
         for i,k in enumerate(COMPARE):
             ttk.Checkbutton(group,text=METHODS[k],variable=self.compare_flags[k]).grid(row=i//2,column=i%2,sticky="w",padx=3)
+        row=ttk.Frame(p);row.pack(fill="x")
+        ttk.Button(row,text="Quick methods",command=lambda:self.select_methods(False)).pack(side="left",expand=True,fill="x")
+        ttk.Button(row,text="All methods",command=lambda:self.select_methods(True)).pack(side="left",expand=True,fill="x")
         ttk.Button(p,text="Compare selected on same fresh seed",command=self.compare).pack(fill="x",pady=3)
         ttk.Button(p,text="Automatic practice → train → compare",command=self.automatic,style="Accent.TButton").pack(fill="x",pady=5)
         row=ttk.Frame(p);row.pack(fill="x")
@@ -79,7 +82,7 @@ class Workbench:
         return height,seed,steps,scope
     def begin(self,method,seed,height,steps,scope,source,augment=False,condition="nominal"):
         if self.future:raise ValueError("Training in progress")
-        if method in ("chunk","hybrid","bc","nearest","transformer","diffusion") and not self.policy:raise ValueError("Train first")
+        if method in ("chunk","hybrid","bc","nearest","transformer","act","diffusion") and not self.policy:raise ValueError("Train first")
         with self.native.guard():self.trial=Trial(self.env,self.task,self.records,method,seed,height,steps,scope,self.policy,source,condition)
         self.obs=self.trial.o;self.augmenting=augment;self.running=True
     def load(self):
@@ -91,12 +94,19 @@ class Workbench:
                 if d.get("task")!=self.task:raise ValueError("Checkpoint is for another task")
                 self.stop();self.policy=Policy(d);self.status.set("Loaded "+str(path))
             except Exception as e:messagebox.showerror("Checkpoint",str(e))
+    def select_methods(self,all_methods):
+        for k,v in self.compare_flags.items():v.set(all_methods or k in ("pose","relative","nearest","bc","chunk","adaptive"))
     def automatic(self):
         if self.future:return
-        self.auto=True;self.augment(automatic=True)
+        try:
+            h,s,n,p=self.config();self.jobs=[]
+            rows=[r for r in self.records if r["source"]==self.source.get()]
+            self.auto=False;self.auto_reproduce=True
+            self.begin("recorded",rows[0]["seed"],rows[0]["height"] if rows[0]["height"] is not None else h,n,p,self.source.get())
+        except Exception as e:self.auto_reproduce=False;messagebox.showerror("Automatic",str(e))
     def run(self,method):
         try:
-            h,s,n,p=self.config();self.jobs=[];self.auto=False
+            h,s,n,p=self.config();self.jobs=[];self.auto=False;self.auto_reproduce=False
             self.begin(method,s,h,n,p,self.source.get() if method in ("recorded","relative","hybrid","adaptive") else None,False,"nominal" if method=="recorded" else self.condition.get())
         except Exception as e:messagebox.showerror("Run",str(e))
     def augment(self,automatic=False):
@@ -105,7 +115,7 @@ class Workbench:
             h,s,n,p=self.config();k=int(self.n.get())
             if not 1<=k<=50:raise ValueError("Choose 1–50 variations")
             # Separate training variation seeds from fresh evaluation seeds.
-            self.jobs=[("relative",self.variation_seed+i,float(np.clip(h+(.0,.01,-.01,.02,-.02)[i%5],.70,.94)),n,p,self.source.get(),True) for i in range(k)]
+            self.jobs=[("relative" if i%2==0 else "adaptive",self.variation_seed+i,float(np.clip(h+(.0,.01,-.01,.02,-.02)[i%5],.70,.94)),n,p,self.source.get(),True) for i in range(k)]
             if self.variation_seed+k>=10000:raise ValueError("Augmentation seed budget exhausted")
             self.variation_seed+=k
             self.next_job()
@@ -133,13 +143,13 @@ class Workbench:
             if not 1<=epochs<=300:raise ValueError("Choose 1–300 epochs")
             self.stop();self.auto=bool(automatic);lo,hi=limits(self.env)
             data=list(self.records)+list(self.generated)
-            extra=tuple(k for k in ("nearest","bc","transformer","diffusion") if self.compare_flags[k].get() or self.method_label.get()==METHODS[k])
+            extra=tuple(k for k in ("nearest","bc","transformer","act","diffusion") if self.compare_flags[k].get() or self.method_label.get()==METHODS[k])
             self.future=self.pool.submit(train,data,lo,hi,epochs,0,lambda p,i,n,l:setattr(self,"progress",f"{p} | epoch {i}/{n} | loss {l:.5f}"),extra)
         except Exception as e:messagebox.showerror("Training",str(e))
     def pause(self):self.running=False
     def resume(self):
         if self.trial and not self.trial.done and not self.future:self.running=True
-    def stop(self):self.running=False;self.jobs=[];self.auto=False
+    def stop(self):self.running=False;self.jobs=[];self.auto=False;self.auto_reproduce=False
     def step(self):
         self.pause()
         if self.trial and not self.trial.done:self.advance()
@@ -152,7 +162,13 @@ class Workbench:
                 for i,x in enumerate(self.generated):
                     np.savez_compressed(self.out/f"variation-{i:03d}.npz",states=x["s"],actions=x["a"],next_states=x["next"],phase=x["phase"],seed=x["seed"],height=x["height"])
             self.table.insert("","end",values=(r["method"],r["condition"],r["scope"],r["seed"],"PASS" if r["success"] else "FAIL",r["reason"]))
-            (self.out/"results.json").write_text(json.dumps(self.results,indent=2),encoding="utf-8");self.next_job()
+            (self.out/"results.json").write_text(json.dumps(self.results,indent=2),encoding="utf-8")
+            if self.auto_reproduce:
+                self.auto_reproduce=False
+                if r["success"]:self.augment(automatic=True)
+                else:
+                    self.running=False;self.status.set("Reproduction failed — inspect the failed phase before collecting variations")
+            else:self.next_job()
     def camera(self):
         if self.monitor.window.winfo_viewable():
             with self.native.guard():self.monitor.update(self.obs)

@@ -18,7 +18,7 @@ def test_all_methods_actual_physics():
             ss.append(s);aa.append(a);nn.append(state(e,o))
         assert e.phase=="approach"
         r=dict(phase="clearance",s=np.array(ss),a=np.array(aa),next=np.array(nn),human=np.zeros(len(aa),bool),rotation=None,seed=0,profile=0,height=.8,source="test",full=False,origin="approved")
-        lo,hi=limits(e);d=train([r],lo,hi,2,extra_methods=("nearest","bc","transformer","diffusion"));p=Policy(d)
+        lo,hi=limits(e);d=train([r],lo,hi,2,extra_methods=("nearest","bc","transformer","act","diffusion"));p=Policy(d)
         for method in COMPARE:
             t=Trial(e,"pick_left",[r],method,20000,.8,2,"clearance",p,"test" if method in ("relative","hybrid","adaptive") else None)
             q=e.data.qpos.copy()

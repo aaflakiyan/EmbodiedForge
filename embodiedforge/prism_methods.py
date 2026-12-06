@@ -17,12 +17,13 @@ METHODS={
  "bc":"One-step behaviour cloning",
  "chunk":"PRISM weighted action chunks",
  "transformer":"State-based Transformer chunks",
+ "act":"State-based ACT-style CVAE",
  "diffusion":"State-based conditional diffusion",
  "hybrid":"Fixed blend (previous PRISM)",
  "adaptive":"Phase-aware predictive arbitration",
 }
 COMPARE=tuple(k for k in METHODS if k!="recorded")
-LEARNED=("nearest","bc","chunk","transformer","diffusion","hybrid","adaptive")
+LEARNED=("nearest","bc","chunk","transformer","act","diffusion","hybrid","adaptive")
 
 def samples(rs,features,lo,hi,k=8):
     xx=[];yy=[];mm=[]
@@ -48,6 +49,22 @@ class Transformer(nn.Module):
         self.head=nn.Linear(64,28)
     def forward(self,x):return self.head(self.layers(self.enc(x)[:,None]+self.query[None])).tanh()
 
+class ACTStyle(nn.Module):
+    """Compact state-conditioned CVAE with Transformer decoder; not upstream ACT."""
+    def __init__(self,dim,k=8,latent=16):
+        super().__init__();self.k=k;self.latent=latent
+        self.posterior=nn.Sequential(nn.Linear(dim+k*28+k,128),nn.SiLU(),nn.Linear(128,2*latent))
+        self.context=nn.Linear(dim+latent,64);self.query=nn.Parameter(torch.randn(k,64)*.02)
+        self.decoder=nn.TransformerEncoder(nn.TransformerEncoderLayer(64,4,128,dropout=0.,batch_first=True),2)
+        self.head=nn.Linear(64,28)
+    def decode(self,x,z):return self.head(self.decoder(self.context(torch.cat([x,z],1))[:,None]+self.query[None])).tanh()
+    def forward(self,x,y=None,mask=None):
+        if y is None:return self.decode(x,torch.zeros((len(x),self.latent),device=x.device))
+        mu,logvar=self.posterior(torch.cat([x,(y*mask[:,:,None]).flatten(1),mask],1)).chunk(2,1)
+        logvar=logvar.clamp(-8,8);z=mu+torch.randn_like(mu)*torch.exp(.5*logvar)
+        kl=.5*(mu.square()+logvar.exp()-1-logvar).mean()
+        return self.decode(x,z),kl
+
 class Denoiser(nn.Module):
     def __init__(self,dim,k=8):
         super().__init__();self.k=k
@@ -60,7 +77,7 @@ def schedule():
     beta=torch.linspace(.01,.25,16);alpha=1-beta
     return beta,alpha,alpha.cumprod(0)
 
-def train_baselines(records,features,lo,hi,epochs,seed=0,progress=None,methods=("nearest","bc","transformer","diffusion")):
+def train_baselines(records,features,lo,hi,epochs,seed=0,progress=None,methods=("nearest","bc","transformer","act","diffusion")):
     groups=defaultdict(list)
     for r in records:groups[r["phase"]].append(r)
     result={};torch.manual_seed(seed)
@@ -68,22 +85,25 @@ def train_baselines(records,features,lo,hi,epochs,seed=0,progress=None,methods=(
         x,y,mask=samples(rs,features,lo,hi);mean=x.mean(0);scale=x.std(0,unbiased=False).clamp_min(.02)
         x=(x-mean)/scale;dim=x.shape[1];entry=dict(mean=mean,scale=scale,models={})
         if "nearest" in methods:entry["models"]["nearest"]=dict(x=x,y=y,mask=mask)
-        for method,cls in (("bc",BC),("transformer",Transformer),("diffusion",Denoiser)):
+        for method,cls in (("bc",BC),("transformer",Transformer),("act",ACTStyle),("diffusion",Denoiser)):
             if method not in methods:continue
             start=time.perf_counter();net=cls(dim);opt=torch.optim.AdamW(net.parameters(),lr=.001)
             _,_,abar=schedule()
             for ep in range(epochs):
                 total=0.
                 for idx in torch.randperm(len(x)).split(128):
+                    kl=0.
                     if method=="diffusion":
                         t=torch.randint(0,16,(len(idx),));noise=torch.randn_like(y[idx]);a=abar[t,None,None]
                         pred=net(x[idx],a.sqrt()*y[idx]+(1-a).sqrt()*noise,t)
                         err=(pred-noise).square().mean(-1);w=mask[idx]
+                    elif method=="act":
+                        pred,kl=net(x[idx],y[idx],mask[idx]);err=(pred-y[idx]).abs().mean(-1);w=mask[idx]
                     elif method=="bc":
                         err=(net(x[idx])-y[idx,:1]).square().mean(-1);w=mask[idx,:1]
                     else:
                         err=(net(x[idx])-y[idx]).square().mean(-1);w=mask[idx]
-                    loss=(err*w).sum()/w.sum().clamp_min(1)
+                    loss=(err*w).sum()/w.sum().clamp_min(1)+.01*kl
                     if not torch.isfinite(loss):raise RuntimeError("Nonfinite "+method+" loss")
                     opt.zero_grad();loss.backward();torch.nn.utils.clip_grad_norm_(net.parameters(),1.);opt.step();total+=float(loss.detach())*len(idx)
                 if progress:progress(phase+"/"+method,ep+1,epochs,total/len(x))
@@ -97,7 +117,7 @@ class Baselines:
         for phase,r in bank.items():
             for k,v in r["models"].items():
                 if k=="nearest":continue
-                cls={"bc":BC,"transformer":Transformer,"diffusion":Denoiser}[k]
+                cls={"bc":BC,"transformer":Transformer,"act":ACTStyle,"diffusion":Denoiser}[k]
                 n=cls(len(r["mean"]));n.load_state_dict(v["weights"]);self.nets[phase,k]=n.eval()
     def available(self,phase,method):return method in self.bank.get(phase,{}).get("models",{})
     @torch.no_grad()
