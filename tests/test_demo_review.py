@@ -28,3 +28,22 @@ def test_actual_review_excludes_and_retries(tmp_path):
         assert not m.episodes and not m.skill_records
         assert len(m.practice)==2
     finally:m.close();e.close()
+
+def test_real_completed_prefix_can_be_approved(tmp_path):
+    e=MentorEnv();m=Mentor(e,tmp_path/"partial",3,80,1,1)
+    try:
+        m.start("move the orange block to the green goal")
+        for _ in range(45):
+            m.advance()
+            if e.phase!="clearance":break
+        assert e.phase=="approach" and not e.failure
+        m.take_human();m.finish_demonstration()
+        assert m.stage=="review" and not m.skill_records
+        row,records,_=m.pending_review
+        ids=[s["id"] for s in row["skills"] if s["phase"]=="clearance" and s["eligible"]]
+        assert len(ids)==1
+        m.review_demo("accept",ids)
+        assert len(m.skill_records)==1 and m.skill_records[0]["phase"]=="clearance"
+        assert not m.episodes and not m.practice[0]["review"]["full_training"]
+        assert (m.out/"practice-000.review.json").is_file()
+    finally:m.close();e.close()

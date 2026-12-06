@@ -159,6 +159,9 @@ class Mentor:
             if self.env.failure and (not new or new[-1]["phase"]!=self.env.phase):
                 new.append(dict(phase=self.env.phase,success=False,human=self.stage=="human",s=ss[:0],a=aa[:0],next=nn[:0],steps=0))
             row["skills"]=options(new)
+            start=0
+            for option in row["skills"]:
+                option["start_index"]=start;start+=option["steps"];option["end_index_exclusive"]=start
             episode=dict(s=ss,a=aa,next=nn,success=ok)
             if self.human_attempt or row["human_steps"]:
                 row["review"]={"status":"pending","selected":[],"full_training":False}
@@ -207,6 +210,9 @@ class Mentor:
             if full:self.episodes.append(episode)
         row["review"]=dict(status="accepted" if decision=="accept" else "rejected",
                             selected=selected,full_training=full,decision=decision)
+        sidecar=self.out/(Path(row["data"]).stem+".review.json")
+        tmp=sidecar.with_suffix(".tmp")
+        tmp.write_text(json.dumps(dict(recording=row["data"],review=row["review"],skills=row["skills"]),indent=2),encoding="utf-8");tmp.replace(sidecar)
         self.pending_review=None;self.review_count+=1
         self.save()
         if decision=="redo":
@@ -221,8 +227,11 @@ class Mentor:
         self.after_practice()
     def help_for_weakness(self):
         weak=self.weak_phase()
-        bad=next((r for r in reversed(self.practice) if not r["success"] and r["phase"]==weak),None)
-        if bad is None:bad=next((r for r in reversed(self.practice) if not r["success"]),self.practice[-1])
+        autonomous=[r for r in self.practice if r.get("review",{}).get("status")=="autonomous" and not r["success"]]
+        bad=next((r for r in reversed(autonomous) if r["phase"]==weak),None)
+        if bad is None:bad=autonomous[-1] if autonomous else None
+        if bad is None:
+            self.request_help(dict(phase=weak or self.env.phase,reason="Insufficient approved demonstrations",hint="Collect a verified demonstration or practise autonomously."));return
         self.request_help(bad["diagnosis"])
     def start_fit(self,partial=False):
         if self.pending_review is not None:raise ValueError("Review human demonstration before training")
