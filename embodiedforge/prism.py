@@ -1,0 +1,191 @@
+"""PRISM v1: approved demonstration retrieval, object-relative replay and 28-D chunk BC.
+No object attachment or state restoration during a rollout. All trials use physics.
+"""
+import json
+from pathlib import Path
+from collections import defaultdict
+import numpy as np
+import torch
+from torch import nn
+from .mentor_models import state
+from .g1 import MAX_DELTA
+from .mentor import MentorEnv,PROFILES
+from .assist import with_targets
+
+PROTOCOL="prism-v1"
+CHUNK=8
+
+def load_approved(folder,task=None):
+    folder=Path(folder)
+    session=json.loads((folder/"session.json").read_text(encoding="utf-8"))
+    actual=session["contract"]["task"]
+    if task is not None and task!=actual:raise ValueError("Task mismatch")
+    records=[]
+    for row in session.get("practice",[]):
+        review=row.get("review",{})
+        if review.get("status")!="accepted":continue
+        file=folder/row["data"]
+        if file.parent.resolve()!=folder.resolve():raise ValueError("Invalid recording path")
+        with np.load(file,allow_pickle=False) as d:
+            s=d["states"];a=d["actions"];n=d["next_states"];f=d["finger_commands"];src=d["sources"]
+            rot=d["next_hand_rotation"] if "next_hand_rotation" in d else None
+            if not (s.shape==n.shape==(len(a),87) and a.shape==f.shape==(len(a),14) and len(src)==len(a)):raise ValueError("Invalid recording shapes")
+            if not all(np.isfinite(x).all() for x in (s,a,n,f)):raise ValueError("Nonfinite recording")
+            cursor=0
+            for sk in row["skills"]:
+                start=sk.get("start_index",cursor);end=sk.get("end_index_exclusive",start+sk["steps"]);cursor=end
+                if not (0<=start<=end<=len(a) and end-start==sk["steps"]):raise ValueError("Invalid phase range")
+                if sk["id"] not in review["selected"] or not sk["eligible"] or end==start:continue
+                trace=row.get("trace",[])[start:end]
+                if len(trace)!=end-start or any(t.get("table_contact",False) for t in trace) or not trace[-1]["phase_completed"]:continue
+                records.append(dict(phase=sk["phase"],s=s[start:end].copy(),a=np.concatenate([a[start:end],f[start:end]],axis=1).astype(np.float32),
+                    next=n[start:end].copy(),human=(src[start:end]=="human"),rotation=None if rot is None else rot[start:end].copy(),
+                    seed=row["seed"],profile=row["profile"],height=row.get("height",session.get("height")),source=row["data"],start=start,
+                    full=bool(review.get("full_training")),origin="approved"))
+    return actual,records
+
+def features(s):
+    # Object-relative tip and goal vectors in addition to body configuration.
+    x=np.asarray(s,np.float32)
+    return np.concatenate([x[...,0:28],x[...,28:34]-x[...,51:57],x[...,34:40]-x[...,28:34],
+                           x[...,47:51],x[...,57:87]],axis=-1)
+
+def limits(env):
+    r=env.model.jnt_range[env.hand_joint_ids].reshape(14,2)
+    return np.concatenate([np.full(14,-MAX_DELTA),r[:,0]]),np.concatenate([np.full(14,MAX_DELTA),r[:,1]])
+
+class ChunkNet(nn.Module):
+    def __init__(self,dim):
+        super().__init__();self.net=nn.Sequential(nn.Linear(dim,128),nn.LayerNorm(128),nn.SiLU(),nn.Linear(128,128),nn.SiLU(),nn.Linear(128,CHUNK*28))
+    def forward(self,x):return torch.tanh(self.net(x)).reshape(-1,CHUNK,28)
+
+def train(records,lo,hi,epochs=40,seed=0,progress=None):
+    """Phase-specific masked action chunks. A single episode is training, not validation."""
+    torch.set_num_threads(2);torch.manual_seed(seed)
+    bank={};groups=defaultdict(list)
+    for r in records:groups[r["phase"]].append(r)
+    for phase,rs in groups.items():
+        xx=[];yy=[];mm=[];ww=[]
+        for r in rs:
+            x=features(r["s"]);y=np.clip(2*(r["a"]-lo)/(hi-lo)-1,-1,1)
+            for i in range(len(x)):
+                n=min(CHUNK,len(x)-i);chunk=np.zeros((CHUNK,28),np.float32);chunk[:n]=y[i:i+n]
+                mask=np.zeros(CHUNK,np.float32);mask[:n]=1
+                weight=np.zeros(CHUNK,np.float32);weight[:n]=np.where(r["human"][i:i+n],4.,1.)
+                xx.append(x[i]);yy.append(chunk);mm.append(mask);ww.append(weight)
+        x=torch.tensor(np.array(xx),dtype=torch.float32);y=torch.tensor(np.array(yy),dtype=torch.float32)
+        mask=torch.tensor(np.array(mm));weight=torch.tensor(np.array(ww))
+        mean=x.mean(0);scale=x.std(0,unbiased=False).clamp_min(.02)
+        net=ChunkNet(x.shape[1]);opt=torch.optim.AdamW(net.parameters(),lr=.001)
+        for ep in range(epochs):
+            total=0.
+            for idx in torch.randperm(len(x)).split(128):
+                pred=net((x[idx]-mean)/scale)
+                err=(pred-y[idx]).square().mean(-1);w=mask[idx]*weight[idx]
+                loss=(err*w).sum()/w.sum().clamp_min(1)
+                opt.zero_grad();loss.backward();torch.nn.utils.clip_grad_norm_(net.parameters(),1.);opt.step()
+                total+=float(loss.detach())*len(idx)
+            if progress:progress(phase,ep+1,epochs,total/len(x))
+        bank[phase]=dict(weights=net.state_dict(),mean=mean,scale=scale,loss=total/len(x),segments=len(rs),
+            human_steps=sum(int(r["human"].sum()) for r in rs),steps=sum(len(r["a"]) for r in rs))
+    return dict(protocol=PROTOCOL,lo=torch.tensor(lo,dtype=torch.float32),hi=torch.tensor(hi,dtype=torch.float32),bank=bank)
+
+class Policy:
+    def __init__(self,d):
+        if d["protocol"]!=PROTOCOL:raise ValueError("Incompatible PRISM checkpoint")
+        self.lo=d["lo"].numpy();self.hi=d["hi"].numpy();self.nets={}
+        for phase,r in d["bank"].items():
+            n=ChunkNet(len(r["mean"]));n.load_state_dict(r["weights"]);self.nets[phase]=(n.eval(),r["mean"],r["scale"])
+    @torch.no_grad()
+    def chunk(self,phase,s):
+        net,mean,scale=self.nets[phase]
+        p=net((torch.tensor(features(s))[None]-mean)/scale)[0].numpy()
+        return self.lo+(p+1)*.5*(self.hi-self.lo)
+
+def reference(r,env,o,index,offset,relative):
+    """Recorded arm increments or feedback tracking of demonstrated hand translations.
+    Offset is fixed at phase entry so transport does not chase its own object.
+    """
+    if not relative:return r["a"][index].copy()
+    target=r["next"][index,28:34].reshape(2,3).copy()+offset
+    obs=with_targets(o,target)
+    if r["rotation"] is not None:
+        obs["orientation"]=r["rotation"][index];obs["orientation_arms"]=env.active
+        arm=env.pose_action(obs)
+    else:
+        J=env.jacobian();err=(target-o["tips"]).ravel()
+        arm=J.T@np.linalg.solve(J@J.T+.025**2*np.eye(6),.8*err)
+    arm=arm*min(1.,MAX_DELTA/max(np.max(np.abs(arm)),1e-9))
+    return np.concatenate([arm,r["a"][index,14:]])
+
+def phase_offset(r,env,o):
+    old=r["s"][0];now=state(env,o);offset=np.zeros((2,3))
+    for i in env.active:
+        if env.phase=="clearance":offset[i]=[0,0,env.height-(r["height"] if r["height"] is not None else env.height)]
+        elif env.phase in ("carry","lower","release","retreat"):
+            offset[i]=(now[34:40]-old[34:40]).reshape(2,3)[i]
+        else:
+            k=0 if env.task in ("drawer","button") else i
+            offset[i]=(now[51:57]-old[51:57]).reshape(2,3)[k]
+    return offset
+
+class Trial:
+    def __init__(self,env,task,records,method,seed,height,steps,scope=None,policy=None,source=None):
+        if method not in ("recorded","relative","chunk","hybrid","pose"):raise ValueError("Unknown method")
+        self.env=env;self.task=task;self.records=records;self.method=method;self.seed=seed;self.height=height;self.steps=steps;self.scope=scope
+        self.policy=policy;self.done=False;self.result=None;self.trace=[];self.generated=[];self.segment=[];self.index=0;self.r=None;self.offset=None;self.queue=[];self.reached=False
+        self.source=source
+        pool=[r for r in records if source is None or r["source"]==source]
+        if not pool:raise ValueError("No approved records")
+        self.pool=pool
+        self.profile=pool[0]["profile"] if method=="recorded" else 0
+        env.profile=PROFILES[self.profile];self.o=env.reset_task(task,height,seed);self.phase=None
+    def finish(self,reason,ok=False):
+        self.done=True;self.result=dict(method=self.method,seed=self.seed,height=self.height,scope=self.scope or "whole task",success=bool(ok),
+            phase=self.env.phase,steps=self.env.step_count,reason=reason,phase_reached=self.reached,selected_source=self.source,
+            verified_segments=[r["phase"] for r in self.generated],trace=self.trace,metrics=self.env.metrics())
+    def step(self):
+        if self.done:return
+        e=self.env;p=e.phase;o=self.o
+        if p!=self.phase:
+            self.phase=p;self.index=0;self.queue=[];self.segment=[]
+            if p==self.scope:self.reached=True
+            choices=[r for r in self.pool if r["phase"]==p]
+            # Human-corrected segment preferred; exact replay chooses a single source.
+            self.r=max(choices,key=lambda r:(int(r["human"].sum()>0),int(r["human"].sum()))) if choices else None
+            self.offset=phase_offset(self.r,e,o) if self.r is not None else None
+        prefix=bool(self.scope and not self.reached)
+        method=self.method
+        if prefix and self.r is None:method="pose"
+        if method in ("chunk","hybrid") and (self.policy is None or p not in self.policy.nets):
+            if prefix:method="relative" if self.r is not None else "pose"
+            else:self.finish("No trained phase model: "+p);return
+        if method in ("recorded","relative") and self.r is None:
+            self.finish("No approved phase: "+p);return
+        if method in ("recorded","relative"):
+            if self.index>=len(self.r["a"]):self.finish("Demonstrated phase exhausted without verified transition");return
+            a=reference(self.r,e,o,self.index,self.offset,method=="relative")
+        elif method in ("chunk","hybrid"):
+            if not self.queue:self.queue=list(self.policy.chunk(p,state(e,o))[:2])
+            a=self.queue.pop(0)
+            if method=="hybrid" and self.r is not None:
+                # Blend only arm increments; learned finger targets remain intact.
+                ref=reference(self.r,e,o,min(self.index,len(self.r["a"])-1),self.offset,True)
+                a[:14]=.5*(a[:14]+ref[:14])
+        else:a=np.concatenate([e.pose_action(o),e.finger_targets(o["grip"]).ravel()])
+        lo,hi=limits(e);a=np.clip(a,lo,hi)
+        before=state(e,o)
+        e.manual_fingers=a[14:].reshape(2,7).copy()
+        self.o,hit=e.step_task(a[:14])
+        after=state(e,self.o);self.index+=1
+        self.trace.append(dict(step=e.step_count,phase=p,next_phase=e.phase,method=method,prefix=prefix,contact=bool(hit),finger_force_n=self.o["finger_force"].tolist()))
+        self.segment.append((before,a.copy(),after))
+        completed=bool(not hit and not e.failure and (e.done or e.phase!=p) and (p!="release" or not np.any(self.o["finger_force"]>.04)))
+        if completed:
+            s,a,n=map(np.array,zip(*self.segment))
+            self.generated.append(dict(phase=p,s=s,a=a,next=n,human=np.zeros(len(a),bool),rotation=None,seed=self.seed,profile=self.profile,height=self.height,source="generated",origin="generated"))
+        if e.failure or hit:self.finish(e.failure or "Table contact");return
+        if self.scope and self.reached and (e.done or e.phase!=p):
+            self.finish("Verified phase" if completed else "Phase transition not verified",completed);return
+        if e.done:self.finish("Verified physical task",True);return
+        if e.step_count>=self.steps:self.finish("Step budget exhausted")
