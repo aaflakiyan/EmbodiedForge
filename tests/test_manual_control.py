@@ -5,7 +5,7 @@ from embodiedforge.skills import segments
 def test_rejected_jog_can_reverse_and_direct_bypasses_prediction(tmp_path,monkeypatch):
     env=MentorEnv();m=Mentor(env,tmp_path/"jogs",3,80,1,1)
     try:
-        m.start("press the button");m.take_human()
+        m.start("press the button");m.take_human();m.set_manual_mode("assisted")
         q=env.data.qpos.copy();tips=m.obs["tips"].copy()
         def reject(*args):return dict(contact=True,score=1.,predicted_error_m=.1)
         monkeypatch.setattr(env,"predict_candidate",reject)
@@ -31,7 +31,7 @@ def test_contact_does_not_lock_manual_control(tmp_path,monkeypatch):
         phase=env.phase
         monkeypatch.setattr(env,"table_contact",lambda d:True)
         m.jog(0,2,1);m.advance()
-        assert m.stage=="human" and not env.failure and m.jog_steps==0
+        assert m.stage=="human" and not env.failure and m.jog_steps==9
         assert env.phase==phase and m.manual_contacts==1 and m.trace[-1]["table_contact"]
         m.jog(0,2,-1);m.advance()
         assert env.step_count==2 and m.stage=="human"
@@ -58,4 +58,32 @@ def test_stop_is_manual_only_and_assistance_prefix_not_frozen(tmp_path):
         assert m.stage=="assist_replay" and env.manual_fingers is None
         m.advance()
         assert env.manual_fingers is None
+    finally:m.close();env.close()
+
+def test_real_manual_recovery_after_prefix(tmp_path,monkeypatch):
+    env=MentorEnv();m=Mentor(env,tmp_path/"real-prefix",3,80,1,1)
+    try:
+        m.start("move the orange block to the green goal")
+        m.request_help(dict(phase="approach",reason="test",hint="test"))
+        m.take_human()
+        for _ in range(80):
+            m.advance()
+            if m.stage=="human":break
+        assert m.stage=="human" and env.phase=="approach"
+        assert m.manual_mode=="direct"
+        m.set_manual_mode("assisted")
+        monkeypatch.setattr(env,"predict_candidate",lambda *args:dict(contact=True,score=1.,predicted_error_m=.1))
+        before=env.step_count;m.jog(0,0,1);m.advance()
+        assert env.step_count==before and m.jog_steps==0
+        m.escape_up(0)
+        assert m.manual_mode=="direct" and m.jog_steps==10
+        before=env.data.qpos[env.qids].copy()
+        m.episode_deadline=env.step_count
+        for _ in range(4):m.advance()
+        assert m.stage=="human"
+        assert np.linalg.norm(env.data.qpos[env.qids][:7]-before[:7])>1e-5
+        assert m.manual_deadline>env.step_count
+        m.stop_jog();assert m.jog_steps==0
+        m.grip(0,True);m.advance()
+        assert np.allclose(m.aa[-1],0)
     finally:m.close();env.close()

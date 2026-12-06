@@ -25,7 +25,7 @@ class Studio:
         self.count=tk.StringVar(value="");self.arm=tk.StringVar(value="left");self.finger_joint=tk.StringVar(value="thumb_0");self.arm_joint=tk.StringVar(value="shoulder_pitch");self.jog_increment=tk.DoubleVar(value=1.);self.manual_mode=tk.StringVar(value="assisted")
         self.height=tk.DoubleVar(value=80);self.attempts=tk.StringVar(value="5")
         self.steps=tk.StringVar(value="300");self.epochs=tk.StringVar(value="12");self.trials=tk.StringVar(value="2");self.reuse=tk.BooleanVar(value=True)
-        self.last_summary=None;self.review_window=None;self.review_id=None;self._build()
+        self.last_summary=None;self.review_window=None;self.review_id=None;self.manual_window=None;self.last_stage=None;self._build()
         root.protocol("WM_DELETE_WINDOW",self.close)
         if not smoke:root.after(500,self.arrange)
         root.after(30,self.tick)
@@ -36,6 +36,10 @@ class Studio:
         row=ttk.Frame(head);row.pack(fill="x",pady=4)
         for title,fn in (("RGB-D",self.show_camera),("Arrange",self.arrange),("MuJoCo",self.open_native),("Help",self.help)):
             ttk.Button(row,text=title,command=fn).pack(side="left",expand=True,fill="x",padx=2)
+        row=ttk.Frame(head);row.pack(fill="x",pady=2)
+        ttk.Button(row,text="Manual panel",command=self.show_manual,style="Accent.TButton").pack(side="left",expand=True,fill="x")
+        ttk.Button(row,text="Direct control",command=lambda:self.call("set_manual_mode","direct")).pack(side="left",expand=True,fill="x")
+        ttk.Button(row,text="Stop jog",command=lambda:self.call("stop_jog")).pack(side="left",expand=True,fill="x")
         page=ScrollPage(self.root);page.pack(fill="both",expand=True,padx=8,pady=4);p=page.body
         ttk.Label(p,text="1. Tell the robot what to do",style="Section.TLabel").pack(anchor="w")
         ttk.Entry(p,textvariable=self.instruction).pack(fill="x",pady=5)
@@ -69,7 +73,7 @@ class Studio:
         ttk.Label(p,text="Manual assistance — simulation only").pack(anchor="w",pady=(5,0))
         for mode,label in (("assisted","Assisted — predictive contact checks"),("direct","Direct — no predictive veto")):
             ttk.Radiobutton(p,text=label,variable=self.manual_mode,value=mode,command=self.change_mode).pack(anchor="w")
-        ttk.Label(p,text="Direct still uses physics and motor limits. Table contact stops the jog, not the teaching session. Retreat with another command.",wraplength=440).pack(anchor="w")
+        ttk.Label(p,text="Direct still uses physics and motor limits. Bounded direct jogs continue through contact; use Stop jog to cancel.",wraplength=440).pack(anchor="w")
         ttk.Button(p,text="Stop jog / reset targets",command=lambda:self.call("stop_jog")).pack(fill="x",pady=3)
         row=ttk.Frame(p);row.pack(fill="x")
         for side in ("left","right"):ttk.Radiobutton(row,text=side.title(),variable=self.arm,value=side).pack(side="left",padx=6)
@@ -130,7 +134,8 @@ class Studio:
             messagebox.showerror("Task",str(exc))
     def pause(self):self.running=False
     def resume(self):
-        if self.session and self.session.stage not in ("help","complete","human","review"):self.running=True
+        if self.session and self.session.stage not in ("help","complete","review"):
+            self.running=self.session.stage!="human" or self.session.jog_steps>0
     def step(self):
         self.running=False
         if self.session:
@@ -143,14 +148,51 @@ class Studio:
             messagebox.showinfo("Learning","Wait for the current bounded training job to finish before starting a new session.");return
         if self.session:
             self.running=False;self.session.close();self.session=None
-        self.last_summary=None;self.review_id=None;self.status.set("Ready");self.detail.set("Choose a task.");self.count.set("");self.log.delete("1.0","end")
+        self.last_summary=None;self.review_id=None;self.last_stage=None;self.status.set("Ready");self.detail.set("Choose a task.");self.count.set("");self.log.delete("1.0","end")
         for item in self.skills.get_children():self.skills.delete(item)
     def call(self,fn,*args):
         if self.session is None:return
         try:
             with self.native.guard():getattr(self.session,fn)(*args)
-            self.running=True;self.refresh()
+            self.running=self.session.stage!="human" or self.session.jog_steps>0;self.refresh()
         except Exception as e:messagebox.showerror("Control",str(e))
+    def show_manual(self):
+        if self.manual_window and self.manual_window.winfo_exists():
+            self.manual_window.deiconify();self.manual_window.lift();return
+        win=tk.Toplevel(self.root);self.manual_window=win;win.title("EmbodiedForge | Manual teaching")
+        win.geometry("540x710");win.minsize(420,380)
+        page=ScrollPage(win);page.pack(fill="both",expand=True,padx=8,pady=6);p=page.body
+        ttk.Label(p,text="Manual teaching — simulation",style="Title.TLabel").pack(anchor="w")
+        ttk.Label(p,textvariable=self.status,wraplength=470).pack(anchor="w")
+        ttk.Label(p,textvariable=self.detail,wraplength=470).pack(anchor="w",pady=3)
+        for mode,label in (("direct","Direct (default for human teaching)"),("assisted","Assisted (predictive contact veto)")):
+            ttk.Radiobutton(p,text=label,value=mode,variable=self.manual_mode,command=self.change_mode).pack(anchor="w")
+        row=ttk.Frame(p);row.pack(fill="x",pady=3)
+        ttk.Button(row,text="Escape upward +2 cm",command=lambda:self.call("escape_up",0 if self.arm.get()=="left" else 1)).pack(side="left",expand=True,fill="x")
+        ttk.Button(row,text="Stop / reset targets",command=lambda:self.call("stop_jog")).pack(side="left",expand=True,fill="x")
+        row=ttk.Frame(p);row.pack(fill="x")
+        for side in ("left","right"):ttk.Radiobutton(row,text=side.title(),variable=self.arm,value=side).pack(side="left",padx=4)
+        ttk.Combobox(row,textvariable=self.jog_increment,values=(.2,.5,1.,2.,5.),state="readonly",width=6).pack(side="right")
+        ttk.Label(row,text="cm").pack(side="right")
+        for axis,title in enumerate(("X forward","Y lateral","Z up")):
+            row=ttk.Frame(p);row.pack(fill="x",pady=2)
+            for sign in (-1,1):ttk.Button(row,text=title+(" −" if sign<0 else " +"),command=lambda a=axis,s=sign:self.jog(a,s)).pack(side="left",expand=True,fill="x")
+        for axis,title in enumerate(("Roll X","Pitch Y","Yaw Z")):
+            row=ttk.Frame(p);row.pack(fill="x",pady=2)
+            for sign in (-1,1):ttk.Button(row,text=title+(" −5°" if sign<0 else " +5°"),command=lambda a=axis,s=sign:self.rotate(a,s)).pack(side="left",expand=True,fill="x")
+        row=ttk.Frame(p);row.pack(fill="x")
+        ttk.Button(row,text="Open fingers",command=lambda:self.grip(False)).pack(side="left",expand=True,fill="x")
+        ttk.Button(row,text="Close fingers",command=lambda:self.grip(True)).pack(side="left",expand=True,fill="x")
+        from .g1 import JOINTS
+        from .hands import FINGERS
+        for var,values,fn,inc in ((self.arm_joint,JOINTS,self.arm_jog,3),(self.finger_joint,FINGERS,self.finger,.1)):
+            row=ttk.Frame(p);row.pack(fill="x",pady=3)
+            ttk.Combobox(row,textvariable=var,values=values,state="readonly",width=18).pack(side="left")
+            for sign in (-1,1):ttk.Button(row,text=f"{sign*inc:+g}",command=lambda f=fn,v=sign*inc:f(v)).pack(side="left",expand=True,fill="x")
+        ttk.Button(p,text="Extend teaching budget",command=lambda:self.call("extend_manual")).pack(fill="x",pady=3)
+        ttk.Button(p,text="Return control to robot",command=self.return_control).pack(fill="x",pady=3)
+        ttk.Button(p,text="Finish demonstration / review",command=lambda:self.call("finish_demonstration")).pack(fill="x",pady=3)
+        win.protocol("WM_DELETE_WINDOW",win.withdraw)
     def take_human(self):self.call("take_human")
     def retry(self):self.call("retry")
     def change_mode(self):
@@ -190,7 +232,7 @@ class Studio:
         page=ScrollPage(win);page.pack(fill="both",expand=True,padx=12,pady=10);p=page.body
         ttk.Label(p,text="Choose what the robot learns",style="Title.TLabel").pack(anchor="w")
         ttk.Label(p,text=f"Attempt {row['data']} | {row['steps']} steps | {row['human_steps']} human steps",wraplength=500).pack(anchor="w")
-        ttk.Label(p,text=("Whole task passed" if row["success"] else "Whole task incomplete")+" — "+row["reason"],wraplength=500).pack(anchor="w",pady=6)
+        ttk.Label(p,text=("Whole task passed" if row["success"] else "Physical goal reached; not qualified for training" if row.get("physical_task_completed") else "Whole task incomplete")+" — "+row["reason"],wraplength=500).pack(anchor="w",pady=6)
         ttk.Label(p,text="Only verified completed phases can be selected. Unchecked or rejected data never enters either training head. View the final state in MuJoCo / RGB-D before deciding.",wraplength=500).pack(anchor="w")
         flags={}
         for skill in row["skills"]:
@@ -216,7 +258,7 @@ class Studio:
         self.manual_mode.set(m.manual_mode)
         self.count.set(f"Practice: {len(m.practice)} recorded | Full training demos: {m.accepted_full_count()} | Evaluation: {len(m.evaluation)} | step {self.env.step_count}")
         text=m.message
-        if m.stage=="human":text+=f"\nManual mode: {m.manual_mode} | remaining jog steps: {m.jog_steps} | contact intervals: {m.manual_contacts}"
+        if m.stage=="human":text+=f"\nManual mode: {m.manual_mode} | jog: {m.jog_steps} | teaching budget left: {max(0,m.manual_deadline-self.env.step_count)} | contact intervals: {m.manual_contacts}"
         if m.reused:text+="\nSkill memory: "+("loaded a previous qualified model" if "source" in m.reused else "not loaded: "+m.reused.get("error",""))
         if m.stage=="learning" and m.fit_progress:
             n,total,loss=m.fit_progress;text+=f"\nTraining epoch {n}/{total} | loss {loss:.5f}"
@@ -237,6 +279,8 @@ class Studio:
         if key!=self.last_summary:
             self.log.insert("end",m.stage.upper()+" — "+m.message+"\n");self.log.see("end");self.last_summary=key
         self.camera()
+        if m.stage=="human" and self.last_stage!="human":self.root.after_idle(self.show_manual)
+        self.last_stage=m.stage
         if m.stage=="review" and m.pending_review:
             self.running=False
             ident=m.pending_review[0]["data"]
@@ -253,7 +297,7 @@ class Studio:
             if self.session and (self.running or self.session.stage=="learning"):
                 with self.native.guard():self.session.advance()
                 self.refresh()
-                if self.session.stage in ("help","complete","review"):self.running=False
+                if self.session.stage in ("help","complete","review") or (self.session.stage=="human" and self.session.jog_steps==0):self.running=False
             self.native.draw()
         except Exception as e:
             self.running=False;self.detail.set(str(e))
