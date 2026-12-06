@@ -117,7 +117,7 @@ class Workshop:
         mujoco.mj_resetData(self.model,self.data)
         self.data.qpos[:7]=[0,STATIONS["pick_left"][1],.79,np.sqrt(.5),0,0,np.sqrt(.5)]
         self.data.qpos[self.q]=DEFAULT;self.data.ctrl[self.a]=DEFAULT
-        self.last=np.zeros(29,np.float32);self.history=None;self.goal=None;self.arrived=None;self.status="Standing";self.ticks=0;self.goal_ticks=0;self.settle=0;self.path=[];self.fallen=False;self.diagnostics=[];self.route=[];self.stage="idle";self.active_task=None;self.requested=None;self.completed=[];self.stow_ticks=0;self.worker.reset()
+        self.last=np.zeros(29,np.float32);self.history=None;self.goal=None;self.arrived=None;self.status="Standing";self.ticks=0;self.goal_ticks=0;self.settle=0;self.path=[];self.travelled=0.;self.fallen=False;self.diagnostics=[];self.route=[];self.stage="idle";self.active_task=None;self.requested=None;self.completed=[];self.stow_ticks=0;self.worker.reset()
         mujoco.mj_forward(self.model,self.data)
     def select(self,task):
         if task not in STATIONS:raise ValueError("Unknown station")
@@ -208,7 +208,10 @@ class Workshop:
         for _ in range(10):
             mujoco.mj_step(self.model,self.data)
             if self.stage=="working":self.worker.sample_contacts()
-        self.ticks+=1;self.path.append(self.data.qpos[:3].copy())
+        self.ticks+=1
+        position=self.data.qpos[:3].copy()
+        if self.path:self.travelled+=float(np.linalg.norm(position-self.path[-1]))
+        self.path.append(position)
         if self.ticks%100==0:self.diagnostics.append(dict(tick=self.ticks,stage=self.stage,command=cmd.tolist(),base=self.data.qpos[:7].tolist(),phase=self.worker.phase))
         R=self.data.xmat[self.pelvis].reshape(3,3)
         if self.data.qpos[2]<.48 or R[2,2]<.5:
@@ -226,4 +229,4 @@ class Workshop:
                 self.work_gains(False);self.plan(self.requested)
     def report(self):
         return dict(status=self.status,arrived=self.arrived,fallen=self.fallen,stage=self.stage,yaw=self.yaw(),task=self.active_task,work=self.worker.report(),completed=self.completed,steps=self.ticks,position=self.data.qpos[:3].tolist(),
-            travelled_m=float(np.linalg.norm(np.diff(np.asarray(self.path),axis=0),axis=1).sum()) if len(self.path)>1 else 0.,diagnostics=self.diagnostics)
+            travelled_m=self.travelled,diagnostics=self.diagnostics)
