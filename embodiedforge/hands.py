@@ -21,7 +21,6 @@ def scene(root,world,table):
     old_scene(root,world,table)
     for side in SIDES:
         wrist=root.find(f".//body[@name='{side}_wrist_yaw_link']")
-        wrist.remove(wrist.find(f"geom[@name='{side}_pusher']"))
         wrist.remove(wrist.find(f"body[@name='{side}_pad']"))
         root.find("actuator").remove(root.find(f"./actuator/adhesion[@name='{side}_grip']"))
         wrist.find(f"site[@name='{side}_tip']").set("pos",f".145 {-.047 if side=='left' else .047} 0")
