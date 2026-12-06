@@ -7,7 +7,7 @@ from tkinter import ttk,filedialog,messagebox
 import numpy as np
 import torch
 from .mentor import MentorEnv,action,TASKS,compile_task,PROFILES
-from .skills import SkillBank
+from .skills import SkillBank,phases
 from .mentor_models import Learner,PROTOCOL
 from .native import NativeViewport
 from .guidance import GuidanceMonitor
@@ -35,26 +35,32 @@ class Replay:
             if path.name=="model.pt":companion=path.with_name("skills.pt")
             if companion.is_file():bank=SkillBank.load(companion,self.task)
         self.full=full;self.bank=bank;self.path=str(path.resolve())
-    def reset(self,method,height,seed,steps):
+    def reset(self,method,height,seed,steps,focus=None):
         if method not in METHODS or steps<1 or seed<0:raise ValueError("Invalid replay configuration")
         if method in ("learned","hybrid") and self.full is None and self.bank is None:raise ValueError("Load a compatible model first")
-        self.method=method;self.height=height;self.seed=seed;self.steps=steps
+        if focus is not None and focus not in phases(self.task):raise ValueError("Unknown phase")
+        self.method=method;self.height=height;self.seed=seed;self.steps=steps;self.focus=focus;self.focus_reached=False;self.focus_completed=False
         self.env.profile=PROFILES[0];self.obs=self.env.reset_task(self.task,height,seed)
         self.finished=False;self.reason="Ready";self.trace=[];self.info={};self.recorded=False
     def step(self):
         if self.finished:return
         phase=self.env.phase
+        if self.focus==phase:self.focus_reached=True
+        prefix=bool(self.focus and not self.focus_reached)
         # Full learned baseline uses the whole-task head; phase-only checkpoint has no fallback.
         model=self.full
-        if self.bank and (self.method=="hybrid" or self.full is None):model=self.bank.get(phase) or self.full
-        if self.method=="learned" and model is None:
+        if self.bank and (self.focus or self.method=="hybrid" or self.full is None):model=self.bank.get(phase) or self.full
+        if not prefix and self.method=="learned" and model is None:
             self.finished=True;self.reason="No learned model for "+phase;self.finish();return
-        effective=self.method if self.method!="hybrid" or model else "predictive"
+        effective="pose" if prefix else self.method if self.method!="hybrid" or model else "predictive"
         a,info=action(self.env,self.obs,effective,model);self.info=info
         if info["blocked"]:self.env.failure=info["selected"]
         else:self.obs,_=self.env.step_task(a)
         self.trace.append(dict(step=self.env.step_count,phase=phase,selected=info["selected"],effective_method=effective,learned_available=model is not None,
-            next_phase=self.env.phase,contact=self.obs["secure_grasp"].tolist(),force_n=self.obs["finger_force"].tolist()))
+            next_phase=self.env.phase,prefix=prefix,contact=self.obs["secure_grasp"].tolist(),force_n=self.obs["finger_force"].tolist()))
+        if self.focus and self.focus_reached and not self.env.failure and (self.env.done or self.env.phase!=phase):
+            self.focus_completed=bool(phase!="release" or not np.any(self.obs["finger_force"]>.04))
+            self.finished=True;self.reason="Selected phase completed" if self.focus_completed else "Release contact not cleared";self.finish();return
         if self.env.failure or self.env.done or self.env.step_count>=self.steps:
             self.finished=True;self.reason=self.env.failure or ("Verified task completion" if self.env.done else "Step budget exhausted");self.finish()
     def finish(self):
@@ -62,7 +68,8 @@ class Replay:
         self.recorded=True
         from collections import Counter
         self.rows.append(dict(task=self.task,method=self.method,checkpoint=self.path,height=self.height,seed=self.seed,steps=self.env.step_count,
-            success=bool(self.env.done and not self.env.failure),reason=self.reason,phase=self.env.phase,metrics=self.env.metrics(),
+            success=bool(self.env.done and not self.env.failure) if self.focus is None else self.focus_completed,
+            scope="whole task" if self.focus is None else self.focus,focus_reached=self.focus_reached,reason=self.reason,phase=self.env.phase,metrics=self.env.metrics(),
             selected=dict(Counter(t["selected"] for t in self.trace)),trace=self.trace))
     def save(self,path):Path(path).write_text(json.dumps(self.rows,indent=2),encoding="utf-8")
 
@@ -74,7 +81,7 @@ class Player:
         self.native=NativeViewport(self.env);self.monitor=GuidanceMonitor(root,self.env,self.camera)
         self.running=False;self.closed=False;self.queue=[]
         self.method=tk.StringVar(value="pose");self.seed=tk.StringVar(value="20000");self.height=tk.StringVar(value="80");self.steps=tk.StringVar(value="300")
-        self.status=tk.StringVar();self.loaded=tk.StringVar(value="No model loaded")
+        self.status=tk.StringVar();self.loaded=tk.StringVar(value="No model loaded");self.focus=tk.StringVar(value="Whole task")
         p=ttk.Frame(root,padding=12);p.pack(fill="both",expand=True)
         ttk.Label(p,text="Policy replay",style="Title.TLabel").pack(anchor="w")
         ttk.Label(p,text=TASKS[task],style="Section.TLabel").pack(anchor="w")
@@ -82,6 +89,9 @@ class Player:
         ttk.Label(p,textvariable=self.loaded,wraplength=600).pack(anchor="w",pady=4)
         for method,label in (("pose","Classical pose"),("predictive","Predictive physics"),("learned","Learned arm policy + contact guard"),("hybrid","Hybrid (explicit fallback if no phase model)")):
             ttk.Radiobutton(p,text=label,value=method,variable=self.method).pack(anchor="w")
+        ttk.Label(p,text="Replay scope").pack(anchor="w")
+        ttk.Combobox(p,values=("Whole task",*phases(task)),textvariable=self.focus,state="readonly").pack(fill="x")
+        ttk.Label(p,text="For a single phase, the preceding phases use the classical controller.",wraplength=600).pack(anchor="w")
         for label,var in (("Seed",self.seed),("Table height cm",self.height),("Step budget",self.steps)):
             row=ttk.Frame(p);row.pack(fill="x");ttk.Label(row,text=label).pack(side="left");ttk.Entry(row,textvariable=var,width=10).pack(side="right")
         row=ttk.Frame(p);row.pack(fill="x",pady=5)
@@ -89,8 +99,8 @@ class Player:
             ttk.Button(row,text=label,command=fn).pack(side="left",expand=True,fill="x")
         ttk.Button(p,text="Compare all four on same seed",command=self.compare,style="Accent.TButton").pack(fill="x",pady=4)
         ttk.Label(p,textvariable=self.status,wraplength=600).pack(anchor="w",pady=6)
-        self.table=ttk.Treeview(p,columns=("method","ok","phase","steps","reason"),show="headings",height=8)
-        for k,w in (("method",78),("ok",62),("phase",80),("steps",50),("reason",210)):
+        self.table=ttk.Treeview(p,columns=("method","scope","ok","phase","steps","reason"),show="headings",height=8)
+        for k,w in (("method",78),("scope",82),("ok",62),("phase",80),("steps",50),("reason",210)):
             self.table.heading(k,text=k.title());self.table.column(k,width=w)
         self.table.pack(fill="both",expand=True)
         ttk.Button(p,text="Export measured results JSON",command=self.save).pack(fill="x")
@@ -108,17 +118,17 @@ class Player:
         self.running=False
         if not keep_queue:self.queue=[]
         try:
-            with self.native.guard():self.replay.reset(self.method.get(),float(self.height.get())/100,int(self.seed.get()),int(self.steps.get()))
+            with self.native.guard():self.replay.reset(self.method.get(),float(self.height.get())/100,int(self.seed.get()),int(self.steps.get()),None if self.focus.get()=="Whole task" else self.focus.get())
             self.refresh();return True
         except Exception as exc:messagebox.showerror("Reset",str(exc));return False
     def run(self):
-        if self.replay.method!=self.method.get() or self.replay.finished:
+        if self.replay.method!=self.method.get() or self.replay.finished or self.replay.focus!=(None if self.focus.get()=="Whole task" else self.focus.get()):
             if not self.reset():return
         self.running=True
     def pause(self):self.running=False
     def step(self):
         self.running=False
-        if self.replay.method!=self.method.get():
+        if self.replay.method!=self.method.get() or self.replay.focus!=(None if self.focus.get()=="Whole task" else self.focus.get()):
             if not self.reset():return
         self.advance()
     def compare(self):
@@ -138,9 +148,9 @@ class Player:
             with self.native.guard():self.monitor.update(self.replay.obs)
     def show_camera(self):self.monitor.show();self.root.update_idletasks();self.camera()
     def refresh(self):
-        r=self.replay;self.status.set(f"{r.method} | {r.env.phase} | {r.env.step_count}/{r.steps}\n{r.reason}\nSelected: {r.info.get('selected','—')}")
+        r=self.replay;self.status.set(f"{r.method} | {r.focus or 'whole task'} | {r.env.phase} | {r.env.step_count}/{r.steps}\n{r.reason}\nSelected: {r.info.get('selected','—')}")
         for item in self.table.get_children():self.table.delete(item)
-        for row in r.rows:self.table.insert("","end",values=(row["method"],"PASS" if row["success"] else "FAIL",row["phase"],row["steps"],row["reason"]))
+        for row in r.rows:self.table.insert("","end",values=(row["method"],row["scope"],"PASS" if row["success"] else "FAIL",row["phase"],row["steps"],row["reason"]))
         self.camera()
     def save(self):
         path=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("Results","*.json")])
@@ -156,6 +166,18 @@ class Player:
     def close(self):
         self.closed=True;self.native.close();self.monitor.close();self.env.close();self.root.destroy()
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--task",default="button");p.add_argument("--checkpoint");a=p.parse_args()
-    task=compile_task(a.task)["task"];enable_dpi();root=tk.Tk();Player(root,task,a.checkpoint);root.mainloop()
+    p=argparse.ArgumentParser();p.add_argument("--task",default="button");p.add_argument("--checkpoint");p.add_argument("--smoke",action="store_true");a=p.parse_args()
+    task=compile_task(a.task)["task"];enable_dpi();root=tk.Tk();app=Player(root,task,a.checkpoint,a.smoke);errors=[]
+    if a.smoke:
+        def check():
+            try:
+                app.focus.set("clearance");app.steps.set("2");assert app.reset()
+                app.step();app.step();assert app.replay.finished and len(app.replay.rows)==1
+                app.show_camera();root.update_idletasks();app.camera();assert app.monitor.last is not None
+                print("Policy replay UI, scope selection, physics and camera passed",flush=True)
+            except Exception as exc:errors.append(exc)
+            finally:app.close()
+        root.after(500,check)
+    root.mainloop()
+    if errors:raise errors[0]
 if __name__=="__main__":main()

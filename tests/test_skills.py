@@ -26,3 +26,31 @@ def test_phase_data_and_held_out_bank(tmp_path):
         r.reset("hybrid",.8,20000,1);r.step()
         assert r.finished and r.trace[0]["effective_method"]=="predictive"
     finally:env.close()
+
+def test_actual_clearance_experience(tmp_path):
+    # Real simulated transitions, not an invented successful task.
+    from embodiedforge.mentor_models import state
+    env=MentorEnv();records=[]
+    try:
+        for seed in range(3):
+            o=env.reset_task("pick_left",.8,seed);ss=[];aa=[];nn=[];trace=[]
+            for _ in range(45):
+                phase=env.phase;before=state(env,o);a=env.pose_action(o);o,_=env.step_task(a)
+                ss.append(before);aa.append(a);nn.append(state(env,o))
+                trace.append(dict(from_phase=phase,source="pose",phase_completed=bool(not env.failure and env.phase!=phase)))
+                if env.failure or env.phase!="clearance":break
+            records.extend(segments(trace,np.asarray(ss),np.asarray(aa),np.asarray(nn)))
+        row=competency("pick_left",records)[0]
+        assert row["attempts"]==3 and row["successes"]>=2
+        bank=fit_bank("pick_left",records,1,0);assert "clearance" in bank.models
+        p=tmp_path/"actual-skills.pt";bank.save(p)
+        replay=Replay(env,"pick_left");replay.load(p)
+        replay.reset("pose",.8,20000,45,"clearance")
+        for _ in range(45):
+            replay.step()
+            if replay.finished:break
+        assert replay.rows[-1]["scope"]=="clearance" and replay.rows[-1]["success"]
+        assert not env.done # A completed phase is not a completed pick.
+        replay.reset("learned",.8,20000,2,"clearance");replay.step()
+        assert replay.trace and replay.trace[0]["effective_method"]=="learned"
+    finally:env.close()

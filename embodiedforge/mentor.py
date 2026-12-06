@@ -139,6 +139,7 @@ class Mentor:
         e=self.env;ok=bool(e.done and not e.failure)
         row=dict(cycle=self.cycle,seed=self.seed,profile=self.profile,method=self.method,success=ok,phase=e.phase,
                  reason=reason,steps=e.step_count,metrics=e.metrics(),sources=dict(Counter(self.sources)),
+                 selected_actions=dict(Counter(t["selected"] for t in self.trace)),
                  diagnosis=diagnosis(e,self.obs,reason))
         group="evaluation" if self.stage=="evaluate" else "practice"
         idx=len(self.evaluation) if group=="evaluation" else len(self.practice)
@@ -263,7 +264,8 @@ class Mentor:
         else:
             model=self.model
             if self.method=="hybrid" and self.bank is not None:model=self.bank.get(self.env.phase) or model
-            a,info=action(self.env,self.obs,self.method,model)
+            effective="predictive" if self.method=="hybrid" and model is None else self.method
+            a,info=action(self.env,self.obs,effective,model)
             self.record_step(a,info,self.method)
         if self.focus_remaining and self.stage=="practice" and self.trace and self.trace[-1]["from_phase"]==self.focus_phase and self.trace[-1]["phase_completed"] and not self.env.done:
             self.finish_episode("Focused phase completed; whole task not evaluated");return
