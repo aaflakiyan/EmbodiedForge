@@ -39,3 +39,19 @@ def test_all_methods_actual_physics():
         assert np.array_equal(q,e.data.qpos) and e.data.time==clock and e.manual_fingers is saved
         assert len(scores)==1
     finally:e.close()
+
+def test_domains_are_real_and_restored():
+    from embodiedforge.prism_domains import scenario
+    e=FastEnv()
+    try:
+        e.reset_task("pick_left",.8,2);p=e.position("orange");bid=e.model.body("orange").id;gid=e.model.geom("orange_geom").id
+        mass=float(e.model.body_mass[bid]);fr=float(e.model.geom_friction[gid,0])
+        _,d=scenario("pick_left",.8,"shifted");e.reset_task("pick_left",.8,2,domain=d)
+        assert np.linalg.norm(e.position("orange")[:2]-p[:2]-np.array([.025,.02]))<.006
+        _,d=scenario("pick_left",.8,"heavier");e.reset_task("pick_left",.8,2,domain=d)
+        assert np.isclose(e.model.body_mass[bid],1.75*mass)
+        _,d=scenario("pick_left",.8,"low_friction");e.reset_task("pick_left",.8,2,domain=d)
+        assert np.isclose(e.model.geom_friction[gid,0],.5*fr) and np.isclose(e.model.body_mass[bid],mass)
+        e.reset_task("pick_left",.8,2)
+        assert np.isclose(e.model.geom_friction[gid,0],fr) and np.allclose(e.position("orange"),p,atol=.006)
+    finally:e.close()

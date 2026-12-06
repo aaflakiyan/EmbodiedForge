@@ -73,6 +73,7 @@ class HandEnv(ContactEnv):
         self.manual_grip=None;self.manual_fingers=None;self.profile={"clearance":.23,"approach":.075,"scale":1.,"name":"standard"}
         self.grasp_streak=0;self.secure_seen=np.zeros(2,bool);self.hold_steps=0;self.release_steps=0
         self.closure=np.zeros(2)
+        self._domain_friction=self.model.geom_friction.copy();self._domain_mass=self.model.body_mass.copy();self._domain_inertia=self.model.body_inertia.copy()
 
     def finger_targets(self,grip):
         grip=np.clip(np.asarray(grip,float),0.,1.)
@@ -81,7 +82,20 @@ class HandEnv(ContactEnv):
         ranges=self.model.jnt_range[self.hand_joint_ids]
         return np.clip(a,ranges[:,:,0],ranges[:,:,1])
 
-    def reset_task(self,task="pick_left",height=.8,seed=0):
+    def reset_task(self,task="pick_left",height=.8,seed=0,domain=None):
+        domain=domain or {};xy=np.asarray(domain.get("xy",(0.,0.)),float);friction=float(domain.get("friction",1.));payload=float(domain.get("payload",1.))
+        if xy.shape!=(2,) or not np.isfinite(xy).all() or np.max(np.abs(xy))>.05 or not .25<=friction<=2 or not .5<=payload<=2:raise ValueError("Invalid domain parameters")
+        # All perturbations applied before the first recorded action, restored every reset.
+        self.model.geom_friction[:]=self._domain_friction
+        contact_geoms=set().union(*(g for hand in self.hand_geom for g in hand.values()))
+        for name in ("orange_geom","blue_geom","tray_handle_0","tray_handle_1","drawer_handle","button_geom"):
+            contact_geoms.add(self.model.geom(name).id)
+        self.model.geom_friction[list(contact_geoms),0]*=friction
+        target_mass=self._domain_mass.copy();target_inertia=self._domain_inertia.copy()
+        for name in ("orange","blue","tray"):
+            bid=self.model.body(name).id;target_mass[bid]*=payload;target_inertia[bid]*=payload
+        if not np.array_equal(self.model.body_mass,target_mass):
+            self.model.body_mass[:]=target_mass;self.model.body_inertia[:]=target_inertia;mujoco.mj_setConst(self.model,self.data)
         # Explicit reset is the only place free-body poses are assigned.
         self.manual_grip=None;self.manual_fingers=None;self.closure=np.zeros(2);self.grasp_streak=0
         self.secure_seen=np.zeros(2,bool);self.hold_steps=0;self.release_steps=0
@@ -90,7 +104,9 @@ class HandEnv(ContactEnv):
         self.data.qpos[self.hand_q]=self.finger_targets([0,0])
         self.data.ctrl[self.hand_a]=self.finger_targets([0,0])
         self.data.qvel[self.hand_v]=0
-        rng=np.random.default_rng(seed);dx,dy=rng.uniform(-.004,.004,2)
+        rng=np.random.default_rng(seed);dx,dy=rng.uniform(-.004,.004,2)+xy
+        if task in ("button","drawer"):
+            bid=self.model.body(task+"_base").id;self.model.body_pos[bid,:2]+=xy
         for i,n in self.objects.items():
             if n in ("orange","blue") and task not in ("button","drawer"):
                 self.spawn(n,[.405+dx,(.16 if i==0 else -.16)+dy,height+HALF+.002])

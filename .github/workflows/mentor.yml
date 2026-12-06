@@ -45,7 +45,7 @@ jobs:
       - name: PRISM actual simulation benchmark
         run: |
           python -m embodiedforge.prism_fixture --out runs/prism-example
-          python -m embodiedforge.prism_bench --session runs/prism-example --out runs/prism-benchmark --scope clearance --variations 2 --epochs 5 --trials 2 --steps 100 --workers 2
+          python -m embodiedforge.prism_bench --session runs/prism-example --out runs/prism-benchmark --scope clearance --variations 2 --epochs 5 --trials 2 --steps 100 --workers 2 --conditions nominal higher
       - name: PRISM native viewer and RGB-D smoke
         run: timeout 120s xvfb-run -a -s '-screen 0 1920x1080x24' env MUJOCO_GL=glfw python -m embodiedforge.prism_ui --session runs/prism-example --smoke
       - name: Native viewer, camera and human correction

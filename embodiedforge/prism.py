@@ -13,6 +13,7 @@ from .mentor import MentorEnv,PROFILES
 from .assist import with_targets
 from .prism_methods import METHODS,COMPARE,LEARNED,Baselines,train_baselines,choose
 import time
+from .prism_domains import scenario
 
 PROTOCOL="prism-v1"
 CHUNK=8
@@ -141,9 +142,9 @@ def phase_offset(r,env,o):
     return offset
 
 class Trial:
-    def __init__(self,env,task,records,method,seed,height,steps,scope=None,policy=None,source=None):
+    def __init__(self,env,task,records,method,seed,height,steps,scope=None,policy=None,source=None,condition="nominal"):
         if method not in METHODS:raise ValueError("Unknown method")
-        self.env=env;self.task=task;self.records=records;self.method=method;self.seed=seed;self.height=height;self.steps=steps;self.scope=scope
+        self.env=env;self.task=task;self.records=records;self.method=method;self.seed=seed;self.height,self.domain=scenario(task,height,condition);self.condition=condition;self.steps=steps;self.scope=scope
         self.policy=policy;self.done=False;self.result=None;self.trace=[];self.generated=[];self.segment=[];self.index=0;self.r=None;self.offset=None;self.queue=[];self.reached=False
         self.source=source;self.generator=torch.Generator().manual_seed(int(seed));self.inference=[];self.ref_index=0
         pool=[r for r in records if source is None or r["source"]==source]
@@ -152,9 +153,9 @@ class Trial:
             raise ValueError("Exact whole-task replay requires one approved complete recording. Select a phase instead.")
         self.pool=pool
         self.profile=pool[0]["profile"] if method=="recorded" else 0
-        env.profile=PROFILES[self.profile];self.o=env.reset_task(task,height,seed);self.phase=None
+        env.profile=PROFILES[self.profile];self.o=env.reset_task(task,self.height,seed,domain=self.domain);self.phase=None
     def finish(self,reason,ok=False):
-        self.done=True;self.result=dict(method=self.method,seed=self.seed,height=self.height,scope=self.scope or "whole task",success=bool(ok),
+        self.done=True;self.result=dict(method=self.method,seed=self.seed,height=self.height,scope=self.scope or "whole task",success=bool(ok),condition=self.condition,domain=self.domain,
             phase=self.env.phase,steps=self.env.step_count,reason=reason,phase_reached=self.reached,selected_source=self.source,
             verified_segments=[r["phase"] for r in self.generated],trace=self.trace,metrics=self.env.metrics(),
             inference_p95_ms=float(np.percentile(self.inference,95))*1000 if self.inference else None,

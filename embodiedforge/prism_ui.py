@@ -9,6 +9,7 @@ import numpy as np
 import torch
 from .prism import load_approved,Trial,train,limits,Policy
 from .prism_methods import METHODS,COMPARE
+from .prism_domains import SCENARIOS,scenario
 from .mentor import MentorEnv
 from .skills import phases
 from .native import NativeViewport
@@ -28,7 +29,7 @@ class Workbench:
         self.source=tk.StringVar(value=self.records[-1]["source"]);self.scope=tk.StringVar(value=self.records[-1]["phase"])
         self.seed=tk.StringVar();self.height=tk.StringVar();self.epochs=tk.StringVar(value="40");self.n=tk.StringVar(value="5");self.steps=tk.StringVar(value="1000")
         self.status=tk.StringVar(value="Ready");self.method=tk.StringVar(value="adaptive");self.detail=tk.StringVar()
-        self.method_label=tk.StringVar(value=METHODS["adaptive"]);self.compare_flags={k:tk.BooleanVar(value=True) for k in COMPARE}
+        self.condition=tk.StringVar(value="nominal");self.method_label=tk.StringVar(value=METHODS["adaptive"]);self.compare_flags={k:tk.BooleanVar(value=True) for k in COMPARE}
         p=ScrollPage(root);p.pack(fill="both",expand=True,padx=10,pady=8);p=p.body
         ttk.Label(p,text="PRISM | Learn from me",style="Title.TLabel").pack(anchor="w")
         ttk.Label(p,text="Approved human data → physical replay → verified variations → arm and finger learning",wraplength=570).pack(anchor="w")
@@ -46,6 +47,8 @@ class Workbench:
         row=ttk.Frame(p);row.pack(fill="x")
         for method,label in (("chunk","4. Play learned"),("hybrid","Play hybrid"),("relative","Object-relative"),("pose","Classical")):
             ttk.Button(row,text=label,command=lambda m=method:self.run(m)).pack(side="left",expand=True,fill="x")
+        ttk.Label(p,text="Evaluation condition (not used for augmentation)").pack(anchor="w")
+        ttk.Combobox(p,textvariable=self.condition,values=tuple(k for k in SCENARIOS if k!="heavier" or self.task not in ("button","drawer")),state="readonly").pack(fill="x")
         ttk.Label(p,text="Choose any controller — same task, same data").pack(anchor="w")
         ttk.Combobox(p,textvariable=self.method_label,values=tuple(METHODS.values()),state="readonly").pack(fill="x")
         ttk.Button(p,text="Run selected controller",command=lambda:self.run(next(k for k,v in METHODS.items() if v==self.method_label.get()))).pack(fill="x",pady=3)
@@ -59,8 +62,8 @@ class Workbench:
             ttk.Button(row,text=label,command=fn).pack(side="left",expand=True,fill="x")
         ttk.Label(p,textvariable=self.status,wraplength=570).pack(anchor="w",pady=5)
         ttk.Label(p,textvariable=self.detail,wraplength=570).pack(anchor="w")
-        self.table=ttk.Treeview(p,columns=("method","scope","seed","ok","reason"),show="headings",height=9)
-        for name,width in (("method",78),("scope",85),("seed",65),("ok",55),("reason",235)):
+        self.table=ttk.Treeview(p,columns=("method","condition","scope","seed","ok","reason"),show="headings",height=9)
+        for name,width in (("method",70),("condition",78),("scope",75),("seed",55),("ok",45),("reason",195)):
             self.table.heading(name,text=name.title());self.table.column(name,width=width)
         self.table.pack(fill="x",pady=5)
         ttk.Label(p,text="Only approved phases and verified variations enter training. Methods share training data. Phase-only comparisons use a classical prefix. The compact Transformer and diffusion are reference implementations, not official checkpoints. Old recordings may lack wrist rotation or table height; use original height for replay.",wraplength=570).pack(anchor="w")
@@ -74,10 +77,10 @@ class Workbench:
         height=float(self.height.get())/100;seed=int(self.seed.get());steps=int(self.steps.get());scope=None if self.scope.get()=="Whole task" else self.scope.get()
         if not .70<=height<=.94 or seed<0 or not 1<=steps<=5000:raise ValueError("Invalid height, seed or step limit")
         return height,seed,steps,scope
-    def begin(self,method,seed,height,steps,scope,source,augment=False):
+    def begin(self,method,seed,height,steps,scope,source,augment=False,condition="nominal"):
         if self.future:raise ValueError("Training in progress")
         if method in ("chunk","hybrid","bc","nearest","transformer","diffusion") and not self.policy:raise ValueError("Train first")
-        with self.native.guard():self.trial=Trial(self.env,self.task,self.records,method,seed,height,steps,scope,self.policy,source)
+        with self.native.guard():self.trial=Trial(self.env,self.task,self.records,method,seed,height,steps,scope,self.policy,source,condition)
         self.obs=self.trial.o;self.augmenting=augment;self.running=True
     def load(self):
         if self.future:return
@@ -94,7 +97,7 @@ class Workbench:
     def run(self,method):
         try:
             h,s,n,p=self.config();self.jobs=[];self.auto=False
-            self.begin(method,s,h,n,p,self.source.get() if method in ("recorded","relative","hybrid","adaptive") else None)
+            self.begin(method,s,h,n,p,self.source.get() if method in ("recorded","relative","hybrid","adaptive") else None,False,"nominal" if method=="recorded" else self.condition.get())
         except Exception as e:messagebox.showerror("Run",str(e))
     def augment(self,automatic=False):
         try:
@@ -113,7 +116,8 @@ class Workbench:
             if not self.policy:raise ValueError("Train first")
             selected=[m for m in COMPARE if self.compare_flags[m].get()]
             if not selected:raise ValueError("Select at least one controller")
-            self.jobs=[(m,self.eval_seed,h,n,p,self.source.get() if m in ("relative","hybrid","adaptive") else None,False) for m in selected]
+            scenario(self.task,h,self.condition.get())
+            self.jobs=[(m,self.eval_seed,h,n,p,self.source.get() if m in ("relative","hybrid","adaptive") else None,False,self.condition.get()) for m in selected]
             self.eval_seed+=1
             self.next_job()
         except Exception as e:messagebox.showerror("Compare",str(e))
@@ -147,7 +151,7 @@ class Workbench:
                 self.generated.extend(x for x in self.trial.generated if self.trial.scope is None or x["phase"]==self.trial.scope)
                 for i,x in enumerate(self.generated):
                     np.savez_compressed(self.out/f"variation-{i:03d}.npz",states=x["s"],actions=x["a"],next_states=x["next"],phase=x["phase"],seed=x["seed"],height=x["height"])
-            self.table.insert("","end",values=(r["method"],r["scope"],r["seed"],"PASS" if r["success"] else "FAIL",r["reason"]))
+            self.table.insert("","end",values=(r["method"],r["condition"],r["scope"],r["seed"],"PASS" if r["success"] else "FAIL",r["reason"]))
             (self.out/"results.json").write_text(json.dumps(self.results,indent=2),encoding="utf-8");self.next_job()
     def camera(self):
         if self.monitor.window.winfo_viewable():
