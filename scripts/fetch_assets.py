@@ -13,4 +13,5 @@ if __name__ == "__main__":
     subprocess.run(["git", "-C", str(ROOT), "sparse-checkout", "set", "unitree_g1"], check=True)
     subprocess.run(["git", "-C", str(ROOT), "checkout", "--detach", REV], check=True)
     assert (ROOT / "unitree_g1/g1.xml").is_file()
+    assert (ROOT / "unitree_g1/g1_with_hands.xml").is_file()
     print("Unitree G1 assets:", ROOT, REV)

@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - 'embodiedforge/mentor*.py'
+      - 'embodiedforge/hands.py'
+      - 'tests/test_hands.py'
       - 'tests/test_mentor.py'
       - '.github/workflows/mentor.yml'
   workflow_dispatch:

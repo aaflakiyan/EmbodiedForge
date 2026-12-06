@@ -1,5 +1,8 @@
 # EmbodiedForge
 
+**Articulated hand upgrade:** [Real finger-contact grasping](docs/ARTICULATED_HANDS.md). The Autonomous Teacher and Contact Lab now use G1's three-finger hands, not adhesion pads. Old learned checkpoints are incompatible.
+
+
 **Start here: [Autonomous teacher](docs/MENTOR.md)** — `python -m embodiedforge.mentor_ui`.
 
 

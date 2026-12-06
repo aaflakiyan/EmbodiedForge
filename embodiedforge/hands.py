@@ -151,7 +151,7 @@ class HandEnv(ContactEnv):
                 t[i]=centre+[0,0,.075 if self.phase=="approach" else .005]
                 g[i]=1.
             elif self.phase=="approach":
-                t[i]=centre+[-.075,0,.035]
+                t[i]=centre+[-p["approach"],0,.035]
             elif self.phase=="engage":
                 t[i]=centre
             elif self.phase=="close":
@@ -217,6 +217,11 @@ class HandEnv(ContactEnv):
                 mujoco.mj_step(self.model,d);hit|=self.table_contact(d)
             e=o["targets"]-d.site_xpos[self.sites]
             score+=float(np.sum(e*e))/horizon
+            if self.phase!="clearance":
+                for j in self.active:
+                    rot=d.site_xmat[self.sites[j]].reshape(3,3)
+                    want=np.eye(3) if self.task!="button" else np.array([[0,0,1],[0,1,0],[-1,0,0]])
+                    score+=.012*float(np.sum((rot[:,[0,2]]-want[:,[0,2]])**2))/horizon
         return dict(score=score+.001*float(np.sum(a*a)),contact=bool(hit),predicted_error_m=float(np.max(np.linalg.norm(e,axis=1))))
 
     def step_task(self,action):
@@ -282,7 +287,7 @@ class HandEnv(ContactEnv):
 
     def metrics(self):
         r=super().metrics()
-        r.update(grasp_type="articulated friction contact",opposing_contact=self.secure_seen.tolist(),
+        r.update(finger_contact_seen=self.contact_seen.tolist(),grasp_type="articulated friction contact",opposing_contact=self.secure_seen.tolist(),
                  sustained_lift_steps=self.hold_steps,settled_release_steps=self.release_steps,
                  finger_force_n=self.obs["finger_force"].tolist(),finger_q_rad=self.obs["finger_q"].tolist())
         return r

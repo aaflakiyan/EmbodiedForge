@@ -12,7 +12,7 @@ from .dashboard import plot
 
 class Lab:
     def __init__(self,root):
-        self.root=root;style_ui(root,1.);root.title("EmbodiedForge | Physical adaptation")
+        self.root=root;style_ui(root,1.);root.title("EmbodiedForge | Legacy pad-based force adaptation")
         root.geometry("650x850");root.minsize(450,500)
         self.env=ForceEnv();self.obs=self.env.reset_force(.8,10000,140)
         self.native=NativeViewport(self.env);self.camera=GuidanceMonitor(root,self.env,self.refresh_camera)
@@ -20,7 +20,7 @@ class Lab:
         self.reg=ForceRegulator("adaptive");self.status=tk.StringVar();self.running=False;self.closed=False
         self.force={"Measured":[],"Target":[]};self.estimate={"Estimated":[]}
         p=ttk.Frame(root,padding=12);p.pack(fill="both",expand=True)
-        ttk.Label(p,text="Physical adaptation",style="Title.TLabel").pack(anchor="w")
+        ttk.Label(p,text="Legacy pad-based force adaptation",style="Title.TLabel").pack(anchor="w")
         ttk.Label(p,text="Same task, unknown physical resistance",style="Muted.TLabel").pack(anchor="w")
         ttk.Label(p,text="Goal: sustain 2 N of normal force on a spring-loaded plunger. The controller receives force and instrumented travel, not the spring stiffness.",wraplength=560).pack(anchor="w",pady=8)
         for k,label in (("nominal","Nominal: fixed displacement"),("feedback","Feedback: fixed gain"),("adaptive","Adaptive: estimate stiffness online")):
