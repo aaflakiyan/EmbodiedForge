@@ -45,3 +45,17 @@ def test_contact_taints_whole_segment():
     trace=[dict(from_phase="close",phase_completed=False,source="human",table_contact=True),
            dict(from_phase="close",phase_completed=True,source="human",table_contact=False)]
     assert not segments(trace,s,a,s)[0]["success"]
+
+def test_stop_is_manual_only_and_assistance_prefix_not_frozen(tmp_path):
+    import pytest
+    env=MentorEnv();m=Mentor(env,tmp_path/"prefix",3,80,1,1)
+    try:
+        m.start("move the orange block to the green goal")
+        with pytest.raises(ValueError):m.stop_jog()
+        assert env.manual_fingers is None
+        m.request_help(dict(phase="close",reason="test",hint="test"))
+        m.take_human()
+        assert m.stage=="assist_replay" and env.manual_fingers is None
+        m.advance()
+        assert env.manual_fingers is None
+    finally:m.close();env.close()

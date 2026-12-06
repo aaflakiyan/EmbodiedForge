@@ -242,6 +242,7 @@ class HandEnv(ContactEnv):
         if hit and allow_table_contact:
             # During human teaching allow physical retreat, not phase advancement through collision.
             self.grasp_streak=0;self.hold_steps=0;self.release_steps=0;self.done=False
+            if self.task not in ("button","drawer") and any(self.position(n)[2]<self.height-.03 for n in self.objects.values()):self.failure="Object dropped off table"
             if not np.isfinite(self.data.qpos).all():raise RuntimeError("Nonfinite physics state")
             self.obs=o;return o,True
         if hit:self.failure="Robot-table contact"

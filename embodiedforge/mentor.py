@@ -369,13 +369,14 @@ class Mentor:
         elif self.env.failure:raise ValueError("Reset through a help request after physical failure")
         else:self.stage="human"
         self.human_attempt=True
-        if self.stage=="human":self.assist_phase=self.env.phase
-        self.init_manual()
+        if self.stage=="human":
+            self.assist_phase=self.env.phase;self.init_manual()
         self.message="Replaying a fresh practice episode to the requested phase" if self.stage=="assist_replay" else "Human correction: jog selected hand; automatic task grip schedule remains active"
         self.save()
     def init_manual(self):
         self.stop_jog()
     def stop_jog(self):
+        if self.stage!="human":raise ValueError("Take human control first")
         self.manual_target=self.obs["tips"].copy();self.jog_steps=0;self.manual_joint_target=None
         self.manual_rotation=self.env.data.site_xmat[self.env.sites].reshape(2,3,3).copy()
         # Cancel any unexecuted finger target as well; preserve the last motor command.
