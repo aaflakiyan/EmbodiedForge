@@ -110,8 +110,10 @@ class Workshop:
         self.input=self.net.get_inputs()[0].name
         if self.net.get_inputs()[0].shape[-1]!=480 or self.net.get_outputs()[0].shape[-1]!=29:raise ValueError("Unexpected locomotion policy dimensions")
         self.worker=WorkTask(self.model,self.data)
+        self.walk_gain=self.model.actuator_gainprm.copy();self.walk_bias=self.model.actuator_biasprm.copy()
         self.reset()
     def reset(self):
+        self.model.actuator_gainprm[:]=self.walk_gain;self.model.actuator_biasprm[:]=self.walk_bias
         mujoco.mj_resetData(self.model,self.data)
         self.data.qpos[:7]=[0,STATIONS["pick_left"][1],.79,np.sqrt(.5),0,0,np.sqrt(.5)]
         self.data.qpos[self.q]=DEFAULT;self.data.ctrl[self.a]=DEFAULT
@@ -166,9 +168,22 @@ class Workshop:
             if not self.route:
                 self.arrived=self.goal;self.goal=None;self.active_task=self.arrived
                 self.stage="working";self.worker.start(self.active_task,STATIONS[self.active_task],point)
+                self.work_gains(True)
                 self.status="Working at "+TASKS[self.active_task]
         if self.goal_ticks>=4500 and self.goal is not None:
             self.status="Navigation timed out — station not reached";self.goal=None;self.route=[];self.stage="idle"
+    def work_gains(self,enabled):
+        if enabled:
+            for a in self.worker.a.ravel():
+                self.model.actuator_gainprm[a,0]=85.;self.model.actuator_biasprm[a,1]=-85.;self.model.actuator_biasprm[a,2]=-4.
+        else:
+            self.model.actuator_gainprm[:]=self.walk_gain;self.model.actuator_biasprm[:]=self.walk_bias
+    def take_human(self):
+        if self.stage not in ("working","finished") or self.fallen:raise ValueError("Arrive at a station first")
+        self.worker.take_human();self.stage="working";self.work_gains(True)
+    def resume_work(self):
+        if self.stage!="working" or not self.worker.manual:raise ValueError("No manual work active")
+        self.worker.manual=False;self.worker.phase_ticks=0
     def terms(self,cmd):
         R=self.data.xmat[self.pelvis].reshape(3,3)
         velocity=np.empty(6);mujoco.mj_objectVelocity(self.model,self.data,mujoco.mjtObj.mjOBJ_BODY,self.pelvis,velocity,1)
@@ -203,11 +218,12 @@ class Workshop:
             self.worker.update()
             self.status=f"{TASKS[self.active_task]} | {self.worker.phase} | {self.worker.message}"
             if self.worker.done or self.worker.failure:
-                self.completed.append(self.worker.report());self.stage="finished"
+                self.completed.append(self.worker.report());self.stage="finished";self.work_gains(False)
                 self.status=("Completed: " if self.worker.done else "Needs help: ")+TASKS[self.active_task]+" | "+self.worker.message
         elif self.stage=="stow":
             self.stow_ticks+=1
-            if self.stow_ticks>=90:self.plan(self.requested)
+            if self.stow_ticks>=90:
+                self.work_gains(False);self.plan(self.requested)
     def report(self):
         return dict(status=self.status,arrived=self.arrived,fallen=self.fallen,stage=self.stage,yaw=self.yaw(),task=self.active_task,work=self.worker.report(),completed=self.completed,steps=self.ticks,position=self.data.qpos[:3].tolist(),
             travelled_m=float(np.linalg.norm(np.diff(np.asarray(self.path),axis=0),axis=1).sum()) if len(self.path)>1 else 0.,diagnostics=self.diagnostics)

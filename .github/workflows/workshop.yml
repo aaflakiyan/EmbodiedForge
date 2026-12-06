@@ -29,6 +29,9 @@ jobs:
         run: python -m embodiedforge.workshop_test --out runs/workshop-navigation.json
       - name: Verify all stations and return in one continuous scene
         run: python -m embodiedforge.workshop_test --out runs/workshop-full-route.json --route pick_right dual_pick tray button drawer pick_left
+      - name: Require same-scene physical manipulation and next station
+        if: always()
+        run: python -m embodiedforge.workshop_test --out runs/workshop-work.json --route button drawer --work
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -36,3 +39,4 @@ jobs:
           path: |
             runs/workshop-navigation.json
             runs/workshop-full-route.json
+            runs/workshop-work.json

@@ -149,8 +149,8 @@ class WorkTask:
             self.streak=self.streak+1 if ok else 0
             if self.streak>=15:self.done=True;self.message="Physical outcome verified";return
         if self.task not in ("drawer","button") and any(self.d.xpos[self.m.body(self.body[i]).id,2]<.76 for i in self.active):self.failure="object fell";self.message="Object dropped";return
-        if self.phase_ticks>300 or self.ticks>1800:self.failure="phase timeout";self.message="No verified progress — human correction needed";return
-        self.message=f"{self.phase} | force {float(self.force.sum()):.2f} N"
+        if not self.manual and (self.phase_ticks>300 or self.ticks>1800):self.failure="phase timeout";self.message="No verified progress — human correction needed";return
+        self.message=f"{self.phase} | force {float(self.force.sum()):.2f} N"+(" | manual" if self.manual else "")
     def take_human(self):
         if self.task is None:raise ValueError("Navigate to a station first")
         self.manual=True;self.failure=None;self.done=False;self.phase_ticks=0

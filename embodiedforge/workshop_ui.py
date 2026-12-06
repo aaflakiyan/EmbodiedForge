@@ -1,5 +1,5 @@
-"""Multi-station physical walking viewer. Manipulation handoff is explicit."""
-import argparse,json,sys,subprocess,time
+"""One continuous workshop viewer, navigation and manipulation controls."""
+import argparse,json,time
 import tkinter as tk
 from tkinter import ttk,messagebox
 from pathlib import Path
@@ -13,10 +13,10 @@ class UI:
     def __init__(self,root,smoke=False):
         self.root=root;self.env=Workshop();self.native=NativeViewport(self.env);self.closed=False;self.paused=False
         self.smoke=smoke;self.t0=time.monotonic();style_ui(root,1.);root.title("EmbodiedForge | Physical workshop")
-        root.geometry("530x640");root.minsize(430,460)
+        root.geometry("530x780");root.minsize(430,550)
         p=ttk.Frame(root,padding=12);p.pack(fill="both",expand=True)
         ttk.Label(p,text="EmbodiedForge workshop",style="Title.TLabel").pack(anchor="w")
-        ttk.Label(p,text="Six permanent stations · floating-base Unitree G1 · real policy-driven legs",wraplength=480).pack(anchor="w",pady=5)
+        ttk.Label(p,text="Six permanent stations · walk, turn, work · one continuous physics scene",wraplength=480).pack(anchor="w",pady=5)
         self.status=tk.StringVar(value="Standing");self.station=tk.StringVar(value="pick_left")
         for key in STATIONS:
             ttk.Button(p,text=TASKS[key],command=lambda k=key:self.select(k)).pack(fill="x",pady=3)
@@ -26,16 +26,28 @@ class UI:
         ttk.Button(row,text="Follow robot",command=self.follow).pack(side="left",expand=True,fill="x")
         ttk.Button(row,text="Pause / resume",command=self.pause).pack(side="left",expand=True,fill="x")
         ttk.Button(p,text="Reset walking scene",command=self.reset).pack(fill="x",pady=3)
-        ttk.Button(p,text="Open arrived station in Teacher (separate simulation)",command=self.teach).pack(fill="x",pady=5)
-        ttk.Label(p,text="Walking uses Unitree's published RL policy with this model. It can fail. The Teacher remains a separate fixed-pelvis manipulation experiment; opening it does not claim integrated walking and grasping.",wraplength=480).pack(anchor="w",pady=8)
+        ttk.Label(p,text="Manual assistance at current station",style="Section.TLabel").pack(anchor="w",pady=(8,2))
+        row=ttk.Frame(p);row.pack(fill="x")
+        ttk.Button(row,text="Take control",command=lambda:self.call(self.env.take_human)).pack(side="left",expand=True,fill="x")
+        ttk.Button(row,text="Resume task",command=lambda:self.call(self.env.resume_work)).pack(side="left",expand=True,fill="x")
+        self.arm=tk.IntVar(value=0);row=ttk.Frame(p);row.pack(fill="x")
+        for i,label in enumerate(("Left","Right")):ttk.Radiobutton(row,text=label,variable=self.arm,value=i).pack(side="left",padx=5)
+        for axis,label in enumerate(("Forward","Lateral","Vertical")):
+            row=ttk.Frame(p);row.pack(fill="x")
+            for sign in (-1,1):ttk.Button(row,text=label+(" −1 cm" if sign<0 else " +1 cm"),command=lambda a=axis,s=sign:self.call(lambda:self.env.worker.jog(self.arm.get(),a,s))).pack(side="left",expand=True,fill="x")
+        row=ttk.Frame(p);row.pack(fill="x")
+        for val,label in ((0.,"Open fingers"),(1.,"Close fingers")):ttk.Button(row,text=label,command=lambda v=val:self.call(lambda:self.grip(v))).pack(side="left",expand=True,fill="x")
+        ttk.Label(p,text="Experimental floating-base manipulation. The locomotion policy continues balancing while arm controllers work. Failures are reported; no teleport or attachment. These manual controls are not yet connected to PRISM training.",wraplength=480).pack(anchor="w",pady=8)
         self.following=False;self.overview();root.protocol("WM_DELETE_WINDOW",self.close);root.after(20,self.tick)
     def select(self,k):
-        try:self.env.select(k);self.station.set(k);self.paused=False
+        try:
+            with self.native.guard():self.env.select(k)
+            self.station.set(k);self.paused=False
         except Exception as exc:messagebox.showerror("Navigation",str(exc))
     def overview(self):
         self.following=False
         with self.native.guard():
-            cam=self.native.handle.cam;cam.type=mujoco.mjtCamera.mjCAMERA_FREE;cam.lookat[:]=[.4,0,.50];cam.distance=8.8;cam.azimuth=165;cam.elevation=-50
+            cam=self.native.handle.cam;cam.type=mujoco.mjtCamera.mjCAMERA_FREE;cam.lookat[:]=[0,0,.55];cam.distance=8.6;cam.azimuth=140;cam.elevation=-54
     def follow(self):
         self.following=True
         with self.native.guard():
@@ -44,9 +56,15 @@ class UI:
     def reset(self):
         with self.native.guard():self.env.reset()
         self.paused=False
-    def teach(self):
-        if self.env.arrived is None:messagebox.showinfo("Station","First navigate successfully to a station.");return
-        self.paused=True;subprocess.Popen([sys.executable,"-m","embodiedforge.mentor_ui","--task",self.env.arrived])
+    def call(self,fn):
+        try:
+            with self.native.guard():fn()
+            self.paused=False
+        except Exception as exc:messagebox.showerror("Control",str(exc))
+    def grip(self,value):
+        if not self.env.worker.manual:raise ValueError("Take control first")
+        if self.arm.get() not in self.env.worker.active:raise ValueError("Select active hand")
+        self.env.worker.grip[self.arm.get()]=value
     def tick(self):
         if self.closed:return
         try:
