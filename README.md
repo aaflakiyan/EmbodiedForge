@@ -204,4 +204,6 @@ The project uses [MuJoCo](https://github.com/google-deepmind/mujoco), [MuJoCo Me
 
 Related research includes [ACT](https://tonyzhaozh.github.io/aloha/), [Diffusion Policy](https://diffusion-policy.cs.columbia.edu/), [DexMimicGen](https://dexmimicgen.github.io/), [HIL-SERL](https://hil-serl.github.io/) and [MT3](https://www.robot-learning.uk/learning-1000-tasks).
 
-A repository-wide open-source licence has not yet been selected.
+## Licence
+
+Original EmbodiedForge code is released under the [MIT License](LICENSE). Third-party software, robot assets and pretrained checkpoints remain subject to their respective upstream licences.
