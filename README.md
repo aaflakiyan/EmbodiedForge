@@ -2,7 +2,8 @@
 
 **Humanoid manipulation, interactive robot learning and physical verification**
 
-A robotics research project by Ali Aflakian. EmbodiedForge combines a Unitree G1 simulation with analytical control, human-guided skill acquisition, imitation learning and comparative evaluation in MuJoCo.
+EmbodiedForge combines a Unitree G1 simulation with analytical control, human-guided skill acquisition, imitation learning and comparative evaluation in MuJoCo.
+<img width="1280" height="759" alt="1" src="https://github.com/user-attachments/assets/8d598f46-4a5e-40db-9a61-9e27bcf2cb8f" />
 
 <!-- MEDIA:BEGIN -->
 <p align="center">
