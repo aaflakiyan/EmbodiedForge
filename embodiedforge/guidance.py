@@ -72,7 +72,7 @@ class GuidanceMonitor:
                     annotations.append((env.block_est,np.array([*env.goal,env.height+.005]),"Block → goal","#a3e635"))
             pts=np.asarray([p for a,b,_,_ in annotations for p in (a,b)]).reshape(-1,3)
             if len(pts):
-                uv,valid=project(env.model,env.data,name,pts,rgb.shape[1],rgb.shape[0])
+                uv,valid=project(env.model,env.data,name,env.world_points(pts) if hasattr(env,"world_points") else pts,rgb.shape[1],rgb.shape[0])
                 annotations=[(uv[2*i],uv[2*i+1],label,color) for i,(_,_,label,color) in enumerate(annotations) if valid[2*i] and valid[2*i+1]]
             self.note.set("Projected measured tips → commanded subgoals; arrows are not planned collision-free paths. Off-screen arrows omitted.")
         else:self.note.set("Raw diagnostic camera; worker preview has no guidance overlay." if preview else "Raw camera — overlay disabled.")

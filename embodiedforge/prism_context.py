@@ -10,13 +10,13 @@ def signature(e):
     return hashlib.sha256(json.dumps([m.nq,m.nv,m.nu,m.opt.timestep,[m.joint(i).name for i in range(m.njnt)],[m.geom(i).name for i in range(m.ngeom)]]).encode()).hexdigest()
 def capture(e):
     x=np.empty(mujoco.mj_stateSize(e.model,e._spec));mujoco.mj_getState(e.model,e.data,x,e._spec)
-    meta=dict(signature=signature(e),task=e.task,phase=e.phase,height=e.height,seed=e.seed,
+    meta=dict(signature=signature(e),task=e.task,phase=e.phase,height=e.height,seed=e.seed,frame=getattr(e,"frame_id",None),
         arrays={k:None if getattr(e,k,None) is None else np.asarray(getattr(e,k)).tolist() for k in ARRAYS},
         scalars={k:np.asarray(getattr(e,k)).item() for k in SCALARS},start={k:np.asarray(v).tolist() for k,v in e.start.items()})
     return x,meta
 def restore(e,x,meta):
     if e.step_count!=0:raise ValueError("Phase reset only before first action")
-    if meta["signature"]!=signature(e) or meta["task"]!=e.task or meta["seed"]!=e.seed or abs(meta["height"]-e.height)>1e-8:
+    if meta.get("frame")!=getattr(e,"frame_id",None) or meta["signature"]!=signature(e) or meta["task"]!=e.task or meta["seed"]!=e.seed or abs(meta["height"]-e.height)>1e-8:
         raise ValueError("Snapshot does not match scene/model")
     x=np.asarray(x,dtype=np.float64)
     if x.shape!=(mujoco.mj_stateSize(e.model,e._spec),) or not np.isfinite(x).all():raise ValueError("Invalid integration state")

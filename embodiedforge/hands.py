@@ -156,7 +156,7 @@ class HandEnv(ContactEnv):
         return self.position(n)
 
     def desired(self):
-        t=self.park.copy() if self.park is not None else self.data.site_xpos[self.sites].copy()
+        t=self.park.copy() if self.park is not None else self.tip_positions()
         g=np.zeros(2);p=self.profile
         for i in self.active:
             centre=self.centre(i)
@@ -182,7 +182,7 @@ class HandEnv(ContactEnv):
                     xy=self.goals.mean(0)+[0,.085 if i==0 else -.085];z=self.height+.078
                 else:xy=self.goals[i];z=self.height+HALF
                 target=np.array([*xy,z+(.085 if self.phase=="carry" else .003)])
-                t[i]=self.data.site_xpos[self.sites[i]]+np.clip(target-centre,-.12,.12)
+                t[i]=self.tip_positions()[i]+np.clip(target-centre,-.12,.12)
             elif self.phase=="release":
                 t[i]=self.release_targets[i];g[i]=0.
             else:
@@ -203,7 +203,7 @@ class HandEnv(ContactEnv):
         blocks=[J];errors=[err]
         for i in o.get("orientation_arms",self.active):
             sid=self.sites[i]
-            rot=self.data.site_xmat[sid].reshape(3,3)
+            rot=self.tip_rotations()[i]
             # Approach horizontally with vertical finger spacing.
             want=np.array([[1,0,0],[0,1,0],[0,0,1]],float)
             if self.task=="button":want=np.array([[0,0,1],[0,1,0],[-1,0,0]],float)
@@ -211,7 +211,7 @@ class HandEnv(ContactEnv):
             jr=np.zeros((3,self.model.nv));mujoco.mj_jacSite(self.model,self.data,None,jr,sid)
             for k in (0,2):
                 axis=rot[:,k]
-                blocks.append(.12*np.cross(jr[:,self.vids].T,axis).T)
+                blocks.append(.12*np.cross(self.rotation_jacobian(jr).T,axis).T)
                 errors.append(.12*(want[:,k]-axis))
         A=np.vstack(blocks);e=np.concatenate(errors)
         a=A.T@np.linalg.solve(A@A.T+.035**2*np.eye(len(e)),.50*e)
@@ -231,11 +231,11 @@ class HandEnv(ContactEnv):
             if i:d.ctrl[self.aids]=d.qpos[self.qids]
             for _ in range(self.substeps):
                 mujoco.mj_step(self.model,d);hit|=self.table_contact(d)
-            e=o["targets"]-d.site_xpos[self.sites]
+            e=o["targets"]-self.tip_positions(d)
             score+=float(np.sum(e*e))/horizon
             if self.phase!="clearance":
                 for j in self.active:
-                    rot=d.site_xmat[self.sites[j]].reshape(3,3)
+                    rot=self.tip_rotations(d)[j]
                     want=np.eye(3) if self.task!="button" else np.array([[0,0,1],[0,1,0],[-1,0,0]])
                     score+=.012*float(np.sum((rot[:,[0,2]]-want[:,[0,2]])**2))/horizon
         return dict(score=score+.001*float(np.sum(a*a)),contact=bool(hit),predicted_error_m=float(np.max(np.linalg.norm(e,axis=1))))

@@ -73,6 +73,14 @@ class ContactEnv(G1Env):
         self._state=np.empty(mujoco.mj_stateSize(self.model,self._spec))
         self._copy=mujoco.MjData(self.model)
 
+    def tip_positions(self,data=None):
+        d=self.data if data is None else data
+        return d.site_xpos[self.sites].copy()
+    def tip_rotations(self,data=None):
+        d=self.data if data is None else data
+        return d.site_xmat[self.sites].reshape(2,3,3).copy()
+    def world_points(self,points):return np.asarray(points)
+    def rotation_jacobian(self,jr):return jr[:,self.vids]
     def position(self,name,data=None):
         d=self.data if data is None else data
         return d.xpos[self.model.body(name).id].copy()
@@ -164,7 +172,7 @@ class ContactEnv(G1Env):
         rgb,depth=self.camera_frames()
         targets,grip=self.desired()
         q=self.data.qpos[self.qids].copy();dq=self.data.qvel[self.vids].copy()
-        tips=self.data.site_xpos[self.sites].copy()
+        tips=self.tip_positions()
         seen,force=self.contacts()
         return dict(rgb=rgb,depth=depth,q=q,dq=dq,tips=tips,targets=targets,valid=True,
                     grip=grip,contact=seen,force=force,features=np.concatenate([q,dq,tips.ravel(),targets.ravel(),(targets-tips).ravel(),[1.]]).astype(np.float32))

@@ -47,7 +47,7 @@ def capabilities(env,o):
                 active_arms=[int(i) for i in env.active],joint_margin_rad=float(np.min(margin)),
                 jacobian_rank=int(np.linalg.matrix_rank(J)),smallest_singular_value=float(sv[-1]),
                 initial_target_distance_m=np.linalg.norm(o["targets"]-o["tips"],axis=1).tolist(),
-                limitations=["no locomotion","privileged object geometry","local feasibility is not a reachability guarantee"])
+                limitations=[getattr(env,"support_label","no locomotion"),"privileged object geometry","local feasibility is not a reachability guarantee"])
 
 def diagnosis(env,o,reason):
     phase=env.phase
@@ -299,7 +299,7 @@ class Mentor:
             stable=all(np.linalg.norm(self.env.data.qvel[self.env.free_v[n]:self.env.free_v[n]+3])<.06 for n in set(self.env.objects.values()))
             if not stable or any(self.obs["contact"][i] for i in self.env.active):self.env.done=False
         after=state(self.env,self.obs)
-        self.ss.append(before);self.aa.append(np.asarray(a,np.float64));self.nn.append(after);self.sources.append(source);self.grips.append(command_grip);self.finger_commands.append(self.env.data.ctrl[self.env.hand_a].copy().ravel());self.next_hand_rotation.append(self.env.data.site_xmat[self.env.sites].reshape(2,3,3).copy())
+        self.ss.append(before);self.aa.append(np.asarray(a,np.float64));self.nn.append(after);self.sources.append(source);self.grips.append(command_grip);self.finger_commands.append(self.env.data.ctrl[self.env.hand_a].copy().ravel());self.next_hand_rotation.append(self.env.tip_rotations())
         self.trace.append(dict(step=self.env.step_count,from_phase=old_phase,phase=self.env.phase,phase_completed=bool(not hit and not self.env.failure and (self.env.done or self.env.phase!=old_phase) and (old_phase!="release" or not np.any(self.obs["finger_force"]>.04))),source=source,selected=info["selected"],table_contact=bool(hit),manual_mode=self.manual_mode if source=="human" else None,
             force_n=self.obs["force"].tolist(),contact=self.obs["contact"].tolist(),finger_force_n=self.obs["finger_force"].tolist(),error_m=np.linalg.norm(self.obs["tips"]-self.obs["targets"],axis=1).tolist(),
             scores=info["scores"]))
@@ -412,7 +412,7 @@ class Mentor:
     def stop_jog(self):
         if self.stage!="human":raise ValueError("Take human control first")
         self.manual_target=self.obs["tips"].copy();self.jog_steps=0;self.manual_joint_target=None
-        self.manual_rotation=self.env.data.site_xmat[self.env.sites].reshape(2,3,3).copy()
+        self.manual_rotation=self.env.tip_rotations()
         # Cancel any unexecuted finger target as well; preserve the last motor command.
         self.env.manual_fingers=self.env.data.ctrl[self.env.hand_a].copy()
     def set_manual_mode(self,mode):

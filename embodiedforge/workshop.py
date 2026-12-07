@@ -50,6 +50,18 @@ def workshop_model():
             for g in wrist.findall(f".//body[@name='{side}_hand_{f}_link']/geom"):
                 if g.get("class")=="collision":g.set("friction","1.2 .015 .001");g.set("condim","4")
     world=root.find("worldbody")
+    # Explicit simulated stationary support, disabled throughout walking.
+    ET.SubElement(world,"body",name="dock_support",mocap="true",pos="0 0 .79")
+    eq=root.find("equality")
+    if eq is None:eq=ET.SubElement(root,"equality")
+    ET.SubElement(eq,"weld",name="station_support",body1="pelvis",body2="dock_support",active="false",relpose="0 0 0 1 0 0 0",solref=".01 1")
+    ET.SubElement(world,"camera",name="overhead",pos="0 0 2",xyaxes="0 1 0 -1 0 0",fovy="58")
+    ET.SubElement(world,"camera",name="front_view",pos="1.6 -1.8 1.5",xyaxes=".75 .66 0 -.25 .28 .93",fovy="55")
+    pelvis=world.find("body[@name='pelvis']")
+    ET.SubElement(pelvis,"camera",name="torso_view",pos=".14 0 .36",xyaxes="0 -1 0 -.8 0 .6",fovy="78")
+    for side in ("left","right"):
+        wrist=pelvis.find(f".//body[@name='{side}_wrist_yaw_link']")
+        ET.SubElement(wrist,"camera",name=side+"_wrist_view",pos=".08 0 .045",xyaxes="0 -1 0 -.94 0 .34",fovy="82")
     ET.SubElement(world,"light",pos="0 0 5",diffuse=".9 .9 .9",ambient=".55 .55 .55")
     ET.SubElement(world,"light",pos="-3 2 4",diffuse=".45 .45 .5")
     add_geom(world,"floor","plane","6 6 .1","0 0 0",".27 .30 .33 1",friction="1 .01 .001")
@@ -91,11 +103,13 @@ def workshop_model():
     return mujoco.MjModel.from_xml_string(ET.tostring(root,encoding="unicode"))
 
 class Workshop:
-    def __init__(self,policy_path=None,teaching_out=None):
+    def __init__(self,policy_path=None,teaching_out=None,supported=False):
         import onnxruntime as ort
         path=Path(policy_path or ASSETS/"policy.onnx")
         if not path.is_file():raise FileNotFoundError("Run python scripts/fetch_walk_policy.py first")
-        self.model=workshop_model();self.data=mujoco.MjData(self.model)
+        self.model=workshop_model();self.data=mujoco.MjData(self.model);self.supported=supported
+        self.support_id=self.model.equality("station_support").id;self.support_mocap=int(self.model.body("dock_support").mocapid[0])
+        self.native_gain=self.model.actuator_gainprm.copy();self.native_bias=self.model.actuator_biasprm.copy()
         self.pelvis=self.model.body("pelvis").id
         self.joints=np.array([self.model.joint(n).id for n in NAMES])[MAP]
         self.q=self.model.jnt_qposadr[self.joints];self.v=self.model.jnt_dofadr[self.joints]
@@ -125,6 +139,12 @@ class Workshop:
     def select(self,task):
         if task not in STATIONS:raise ValueError("Unknown station")
         if self.fallen:raise ValueError("Robot fell. Reset before navigating.")
+        if self.supported:
+            self.requested=task
+            if self.stage in ("docked","undock"):
+                self.stage="undock";self.stow_ticks=0;self.status="Stowing arms before releasing stationary support";self.model.actuator_gainprm[:]=self.walk_gain;self.model.actuator_biasprm[:]=self.walk_bias
+            else:self.plan(task)
+            return
         if self.teaching.pending:raise ValueError("Review the current demonstration before changing station")
         if self.stage=="working" and self.teaching.trace:
             self.teaching.finish("Task switch requested")
@@ -175,11 +195,22 @@ class Workshop:
             self.route.pop(0);self.settle=0;self.waypoint_ticks=0
             if not self.route:
                 self.arrived=self.goal;self.goal=None;self.active_task=self.arrived
-                self.stage="working";self.worker.start(self.active_task,STATIONS[self.active_task],point)
-                self.work_gains(True);self.teaching.arrive()
-                self.status="Working at "+TASKS[self.active_task]
+                if self.supported:
+                    self.engage_support();self.stage="docked";self.status="Docked — stationary support active: "+TASKS[self.active_task]
+                else:
+                    self.stage="working";self.worker.start(self.active_task,STATIONS[self.active_task],point)
+                    self.work_gains(True);self.teaching.arrive()
+                    self.status="Working at "+TASKS[self.active_task]
         if self.waypoint_ticks>=3500 and self.goal is not None:
             self.status="Navigation timed out — station not reached";self.goal=None;self.route=[];self.stage="idle"
+    def engage_support(self):
+        # Anchor at measured pose, not a target or prescribed base trajectory.
+        self.data.mocap_pos[self.support_mocap]=self.data.qpos[:3]
+        self.data.mocap_quat[self.support_mocap]=self.data.qpos[3:7]
+        self.data.eq_active[self.support_id]=1
+        self.model.actuator_gainprm[:]=self.native_gain;self.model.actuator_biasprm[:]=self.native_bias
+        self.data.ctrl[self.a]=self.data.qpos[self.q]
+        mujoco.mj_forward(self.model,self.data)
     def work_gains(self,enabled):
         if enabled:
             for a in self.worker.a.ravel():
@@ -203,7 +234,7 @@ class Workshop:
             for buf,v in zip(self.history,terms):buf.append(v.copy())
         return np.concatenate([v for buf in self.history for v in buf]).astype(np.float32)[None]
     def step(self):
-        if self.fallen or self.stage=="review":return
+        if self.fallen or self.stage in ("review","docked"):return
         cmd=np.zeros(3)
         if self.stage=="navigate":
             cmd=self.navigation_command();self.goal_ticks+=1;self.waypoint_ticks+=1
@@ -242,6 +273,10 @@ class Workshop:
                 self.teaching.finish()
                 self.status=("Completed: " if self.worker.done else "Needs help: ")+TASKS[self.active_task]+" | "+self.worker.message
                 if self.stage!="review":self.teaching.next()
+        elif self.stage=="undock":
+            self.stow_ticks+=1
+            if self.stow_ticks>=120:
+                self.data.eq_active[self.support_id]=0;self.plan(self.requested)
         elif self.stage=="stow":
             self.stow_ticks+=1
             if self.stow_ticks>=200:

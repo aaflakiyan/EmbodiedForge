@@ -149,10 +149,10 @@ def choose(env,o,candidates,lo,hi,reference_target=None,reference_rotation=None,
             forces,secure=env.finger_contacts(env._copy)
             active=list(env.active)
             if env.phase in ("approach","engage","close"):
-                err=obs["targets"][active]-env._copy.site_xpos[np.asarray(env.sites)[active]]
+                err=obs["targets"][active]-env.tip_positions(env._copy)[active]
                 p["score"]=float(np.sum(err*err))+.001*float(np.sum(a[:14]**2))
                 if reference_rotation is not None:
-                    rot=env._copy.site_xmat[np.asarray(env.sites)[active]].reshape(len(active),3,3)
+                    rot=env.tip_rotations(env._copy)[active]
                     p["score"]+=.002*float(np.sum((rot-reference_rotation[active])**2))
             if env.phase in ("close","lift","carry","lower","pull"):
                 p["score"]+=.008*sum(not secure[i] for i in active)
@@ -190,7 +190,7 @@ def probes(env,o,base,ref=None):
     if env.phase not in ("approach","engage","close","lift","carry","lower","pull","press"):return []
     fingers=(ref if ref is not None else base)[14:].copy()
     result=[]
-    rot=env.data.site_xmat[env.sites].reshape(2,3,3).copy()
+    rot=env.tip_rotations()
     for axis,sign in ((1,-1),(1,1),(2,1),(0,-1)):
         target=o["tips"].copy();target[active,axis]+=.012*sign
         obs=with_targets(o,target);obs["orientation"]=rot;obs["orientation_arms"]=env.active
