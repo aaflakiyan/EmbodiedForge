@@ -29,6 +29,7 @@ class WorkshopStudio(Studio):
         for i,(task,label) in enumerate(TASKS.items()):
             if i%2==0:row=ttk.Frame(p);row.pack(fill="x")
             ttk.Button(row,text=task.replace("_"," ").title(),command=lambda t=task:self.choose(t)).pack(side="left",expand=True,fill="x",padx=2,pady=2)
+        ttk.Button(p,text="Open saved PRISM session at current station",command=self.saved_prism).pack(fill="x",pady=2)
         super()._build()
     def open_workshop(self):self.overview()
     def choose(self,task):
@@ -69,7 +70,14 @@ class WorkshopStudio(Studio):
         except Exception as exc:messagebox.showerror("Navigation",str(exc))
     def new(self):
         if self.child:return
+        if self.session:self.last_sessions[self.session.task]=str(self.session.out)
         super().new()
+    def call(self,fn,*args):
+        if not self.child and self.pending_task is None:super().call(fn,*args)
+    def step(self):
+        if not self.child and self.pending_task is None:super().step()
+    def resume(self):
+        if not self.child and self.pending_task is None:super().resume()
     def camera(self):
         if self.child or self.obs is None:return
         super().camera()
@@ -80,12 +88,17 @@ class WorkshopStudio(Studio):
         if self.session:
             self.last_sessions[self.session.task]=str(self.session.out);self.session.close();self.session=None
         self.obs=self.env.obs;self.status.set("Docked — start a new Teacher session or reopen a recording")
-    def prism(self):
+    def saved_prism(self):
         if self.child:return
-        path=str(self.session.out) if self.session else self.last_sessions.get(self.env.task) or filedialog.askdirectory(title="Choose a recorded docked Teacher session")
+        path=filedialog.askdirectory(title="Choose a recorded Teacher session")
+        if path:self.prism(path)
+    def prism(self,path=None):
+        if self.child:return
+        path=path or (str(self.session.out) if self.session else self.last_sessions.get(self.env.task) or filedialog.askdirectory(title="Choose a recorded docked Teacher session"))
         if not path:return
         if self.workshop.stage!="docked":messagebox.showinfo("PRISM","Dock at the task first.");return
-        if self.session and self.session.stage=="learning":messagebox.showinfo("PRISM","Wait until Teacher training finishes.");return
+        if self.session and self.session.stage in ("learning","review","human"):
+            messagebox.showinfo("PRISM","Finish the current teaching, review or training first.");return
         try:
             from .prism import load_approved
             task,records=load_approved(path)
@@ -100,7 +113,8 @@ class WorkshopStudio(Studio):
     def play(self):
         if self.child:return
         if self.workshop.stage!="docked":messagebox.showinfo("Playback","Dock at a station first.");return
-        if self.session and self.session.stage=="learning":messagebox.showinfo("Playback","Wait until training finishes.");return
+        if self.session and self.session.stage in ("learning","review","human"):
+            messagebox.showinfo("Playback","Finish the current teaching, review or training first.");return
         path=None
         if self.session:
             for p in (self.session.out/"qualified.pt",self.session.out/f"candidate-{self.session.cycle}.pt",self.session.out/"skills.pt"):

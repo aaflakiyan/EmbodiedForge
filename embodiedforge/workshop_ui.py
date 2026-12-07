@@ -153,7 +153,7 @@ class UI:
     def close(self):
         self.closed=True;self.native.close();self.root.destroy()
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--smoke",action="store_true");p.add_argument("--legacy-floating",action="store_true");a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--smoke",action="store_true");p.add_argument("--legacy-floating",action="store_true");p.add_argument("--dock-smoke",action="store_true");a=p.parse_args()
     enable_dpi();root=tk.Tk()
     try:
         if a.legacy_floating:app=UI(root,a.smoke)
@@ -162,6 +162,16 @@ def main():
             app=WorkshopStudio(root,a.smoke)
     except Exception:
         root.destroy();raise
-    if a.smoke:root.after(500,app.close)
+    errors=[]
+    if a.dock_smoke:
+        def check():
+            try:
+                from .workshop_gui_test import check_gui
+                check_gui(app)
+            except Exception as e:errors.append(e)
+            finally:app.close()
+        root.after(500,check)
+    elif a.smoke:root.after(500,app.close)
     root.mainloop()
+    if errors:raise errors[0]
 if __name__=="__main__":main()
