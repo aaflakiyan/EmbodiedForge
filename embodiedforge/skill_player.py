@@ -74,11 +74,11 @@ class Replay:
     def save(self,path):Path(path).write_text(json.dumps(self.rows,indent=2),encoding="utf-8")
 
 class Player:
-    def __init__(self,root,task,checkpoint=None,smoke=False):
+    def __init__(self,root,task,checkpoint=None,smoke=False,env=None,native=None,on_close=None):
         self.root=root;style_ui(root,1.);root.title("EmbodiedForge | Policy replay")
         root.geometry("680x770");root.minsize(480,450)
-        self.env=MentorEnv();self.replay=Replay(self.env,task)
-        self.native=NativeViewport(self.env);self.monitor=GuidanceMonitor(root,self.env,self.camera)
+        self.owned=env is None;self.on_close=on_close;self.env=env if env is not None else MentorEnv();self.replay=Replay(self.env,task)
+        self.native=native if native is not None else NativeViewport(self.env);self.monitor=GuidanceMonitor(root,self.env,self.camera)
         self.running=False;self.closed=False;self.queue=[]
         self.method=tk.StringVar(value="pose");self.seed=tk.StringVar(value="20000");self.height=tk.StringVar(value="80");self.steps=tk.StringVar(value="300")
         self.status=tk.StringVar();self.loaded=tk.StringVar(value="No model loaded");self.focus=tk.StringVar(value="Whole task")
@@ -164,7 +164,10 @@ class Player:
         except Exception as exc:self.running=False;self.status.set(str(exc))
         self.root.after(max(10,int(50-1000*(time.monotonic()-t))),self.tick)
     def close(self):
-        self.closed=True;self.native.close();self.monitor.close();self.env.close();self.root.destroy()
+        self.closed=True;self.monitor.close()
+        if self.owned:self.native.close();self.env.close()
+        self.root.destroy()
+        if self.on_close:self.on_close()
 def main():
     p=argparse.ArgumentParser();p.add_argument("--task",default="button");p.add_argument("--checkpoint");p.add_argument("--smoke",action="store_true");a=p.parse_args()
     task=compile_task(a.task)["task"];enable_dpi();root=tk.Tk();app=Player(root,task,a.checkpoint,a.smoke);errors=[]

@@ -13,12 +13,12 @@ from .desktop import style_ui,ScrollPage
 from .workstation import enable_dpi,layout
 
 class Studio:
-    def __init__(self,root,smoke=False):
+    def __init__(self,root,smoke=False,env=None,native=None):
         self.root=root;style_ui(root,1.);root.title("EmbodiedForge | Autonomous teacher")
         self.rect,panel=layout(root.winfo_screenwidth(),root.winfo_screenheight())
         root.geometry("%dx%d+%d+%d"%panel);root.minsize(460,450)
-        self.env=MentorEnv();self.obs=self.env.reset_task("button",.8,0)
-        self.native=NativeViewport(self.env);self.monitor=GuidanceMonitor(root,self.env,self.camera)
+        self.env=env if env is not None else MentorEnv();self.obs=self.env.obs if env is not None else self.env.reset_task("button",.8,0)
+        self.native=native if native is not None else NativeViewport(self.env);self.monitor=GuidanceMonitor(root,self.env,self.camera)
         self.session=None;self.running=False;self.closed=False
         self.instruction=tk.StringVar(value="press the button");self.status=tk.StringVar(value="Ready")
         self.detail=tk.StringVar(value="Choose a physical task and press Teach yourself.")
@@ -37,7 +37,7 @@ class Studio:
         for title,fn in (("RGB-D",self.show_camera),("Arrange",self.arrange),("MuJoCo",self.open_native),("Help",self.help)):
             ttk.Button(row,text=title,command=fn).pack(side="left",expand=True,fill="x",padx=2)
         row=ttk.Frame(head);row.pack(fill="x",pady=2)
-        ttk.Button(row,text="Workshop",command=lambda:subprocess.Popen([sys.executable,"-m","embodiedforge.workshop_ui"])).pack(side="left",expand=True,fill="x")
+        ttk.Button(row,text="Workshop",command=self.open_workshop).pack(side="left",expand=True,fill="x")
         ttk.Button(row,text="Manual panel",command=self.show_manual,style="Accent.TButton").pack(side="left",expand=True,fill="x")
         ttk.Button(row,text="Direct control",command=lambda:self.call("set_manual_mode","direct")).pack(side="left",expand=True,fill="x")
         ttk.Button(row,text="Stop jog",command=lambda:self.call("stop_jog")).pack(side="left",expand=True,fill="x")
@@ -109,6 +109,7 @@ class Studio:
         ttk.Button(p,text="Play learned policy / compare",command=self.play).pack(fill="x",pady=4)
         ttk.Button(p,text="PRISM — Learn from my demonstrations",command=self.prism,style="Accent.TButton").pack(fill="x",pady=5)
         ttk.Label(p,text="Fixed-pelvis G1, articulated three-finger hands and privileged object geometry. Structured learned predictor, not a pretrained foundation WAM.",wraplength=440,style="Muted.TLabel").pack(anchor="w",pady=8)
+    def open_workshop(self):subprocess.Popen([sys.executable,"-m","embodiedforge.workshop_ui"])
     def help(self):
         messagebox.showinfo("Quick start","Choose a task and Teach yourself. The robot practises with alternative controller profiles, records real transitions, trains a small world/action model and compares held-out performance. If it asks for help, Teach the difficult phase replays a fresh practice episode to that phase. Jog the selected hand or operate its gripper, then Return control. Human attempts pause for explicit review. Select completed phases or reject and redo. Rejected human data never enters either model. Autonomous failure transitions can still train dynamics. RGB-D opens real camera views. Inspect the report for measured outcomes.",parent=self.root)
     def arrange(self):
@@ -120,7 +121,7 @@ class Studio:
     def camera(self):
         if self.monitor.window.winfo_viewable():
             with self.native.guard():
-                self.monitor.update(self.obs,manual=self.session.manual_target if self.session and self.session.stage=="human" else None)
+                if self.obs is not None:self.monitor.update(self.obs,manual=self.session.manual_target if self.session and self.session.stage=="human" else None)
     def start(self):
         if self.session is not None:
             messagebox.showinfo("Session","Use New session first.");return

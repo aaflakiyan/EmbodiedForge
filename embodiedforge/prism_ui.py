@@ -18,13 +18,13 @@ from .desktop import style_ui,ScrollPage
 from .workstation import enable_dpi
 
 class Workbench:
-    def __init__(self,root,session):
+    def __init__(self,root,session,env=None,native=None,on_close=None):
         self.root=root;self.session=Path(session);self.task,self.records=load_approved(session)
         if not self.records:raise ValueError("No approved completed phases. Accept a human demonstration in Teacher first.")
-        self.env=MentorEnv();self.out=self.session/"prism"/datetime.now().strftime("%Y%m%d-%H%M%S-%f");self.out.mkdir(parents=True)
+        self.owned=env is None;self.on_close=on_close;self.env=env if env is not None else MentorEnv();self.out=self.session/"prism"/datetime.now().strftime("%Y%m%d-%H%M%S-%f");self.out.mkdir(parents=True)
         self.policy=None;self.generated=[];self.results=[];self.trial=None;self.jobs=[];self.running=False;self.closed=False;self.auto=False;self.auto_reproduce=False;self.variation_seed=1000;self.eval_seed=20000
-        self.pool=ThreadPoolExecutor(max_workers=1);self.future=None;self.progress="";self.obs=self.env.reset_task(self.task,.8,0)
-        self.native=NativeViewport(self.env);self.monitor=GuidanceMonitor(root,self.env,self.camera)
+        self.pool=ThreadPoolExecutor(max_workers=1);self.future=None;self.progress="";self.obs=self.env.reset_task(self.task,.8,0) if self.owned else self.env.obs
+        self.native=native if native is not None else NativeViewport(self.env);self.monitor=GuidanceMonitor(root,self.env,self.camera)
         root.title("EmbodiedForge | PRISM learning");style_ui(root,1.);root.geometry("660x840")
         self.source=tk.StringVar(value=self.records[-1]["source"]);self.scope=tk.StringVar(value=self.records[-1]["phase"])
         self.seed=tk.StringVar();self.height=tk.StringVar();self.epochs=tk.StringVar(value="40");self.n=tk.StringVar(value="5");self.steps=tk.StringVar(value="1000")
@@ -205,7 +205,11 @@ class Workbench:
         except Exception as e:self.running=False;self.jobs=[];self.status.set(str(e))
         self.root.after(max(10,int(50-1000*(time.monotonic()-t))),self.tick)
     def close(self):
-        self.closed=True;self.running=False;self.pool.shutdown(wait=True,cancel_futures=True);self.native.close();self.monitor.close();self.env.close();self.root.destroy()
+        self.closed=True;self.running=False;self.pool.shutdown(wait=True,cancel_futures=True)
+        self.monitor.close()
+        if self.owned:self.native.close();self.env.close()
+        self.root.destroy()
+        if self.on_close:self.on_close()
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--session",required=True);p.add_argument("--smoke",action="store_true");a=p.parse_args()

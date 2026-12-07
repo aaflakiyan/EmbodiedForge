@@ -153,9 +153,13 @@ class UI:
     def close(self):
         self.closed=True;self.native.close();self.root.destroy()
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--smoke",action="store_true");a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--smoke",action="store_true");p.add_argument("--legacy-floating",action="store_true");a=p.parse_args()
     enable_dpi();root=tk.Tk()
-    try:app=UI(root,a.smoke)
+    try:
+        if a.legacy_floating:app=UI(root,a.smoke)
+        else:
+            from .workshop_studio import WorkshopStudio
+            app=WorkshopStudio(root,a.smoke)
     except Exception:
         root.destroy();raise
     if a.smoke:root.after(500,app.close)
