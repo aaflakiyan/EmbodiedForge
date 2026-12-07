@@ -25,7 +25,7 @@ class Studio:
         self.count=tk.StringVar(value="");self.arm=tk.StringVar(value="left");self.finger_joint=tk.StringVar(value="thumb_0");self.arm_joint=tk.StringVar(value="shoulder_pitch");self.jog_increment=tk.DoubleVar(value=1.);self.manual_mode=tk.StringVar(value="assisted")
         self.height=tk.DoubleVar(value=80);self.attempts=tk.StringVar(value="5")
         self.steps=tk.StringVar(value="300");self.epochs=tk.StringVar(value="12");self.trials=tk.StringVar(value="2");self.reuse=tk.BooleanVar(value=True)
-        self.last_summary=None;self.review_window=None;self.review_id=None;self.manual_window=None;self.last_stage=None;self._build()
+        self.last_summary=None;self._skill_cache=None;self._last_camera_tick=0.;self.review_window=None;self.review_id=None;self.manual_window=None;self.last_stage=None;self._build()
         root.protocol("WM_DELETE_WINDOW",self.close)
         if not smoke:root.after(500,self.arrange)
         root.after(30,self.tick)
@@ -151,7 +151,7 @@ class Studio:
             messagebox.showinfo("Learning","Wait for the current bounded training job to finish before starting a new session.");return
         if self.session:
             self.running=False;self.session.close();self.session=None
-        self.last_summary=None;self.review_id=None;self.last_stage=None;self.status.set("Ready");self.detail.set("Choose a task.");self.count.set("");self.log.delete("1.0","end")
+        self.last_summary=None;self._skill_cache=None;self.review_id=None;self.last_stage=None;self.status.set("Ready");self.detail.set("Choose a task.");self.count.set("");self.log.delete("1.0","end")
         for item in self.skills.get_children():self.skills.delete(item)
     def call(self,fn,*args):
         if self.session is None:return
@@ -282,13 +282,16 @@ class Studio:
         if m.stage=="complete":text+="\n"+str(m.verification["counts"])
         if m.obs is not None:text+="\nOpposing finger contact L/R: "+str(m.obs["secure_grasp"].tolist())+"\nThumb / middle / index force (N): "+str(m.obs["finger_force"].round(2).tolist())
         self.detail.set(text)
-        for item in self.skills.get_children():self.skills.delete(item)
-        for row in m.competency():
-            self.skills.insert("","end",values=(row["phase"],f"{row['successes']}/{row['attempts']}",f"{row['assisted_successes']}/{row['assisted_attempts']}",row["status"]+(" · model" if m.bank and m.bank.get(row["phase"]) else "")))
+        rows=tuple((row["phase"],f"{row['successes']}/{row['attempts']}",f"{row['assisted_successes']}/{row['assisted_attempts']}",row["status"]+(" · model" if m.bank and m.bank.get(row["phase"]) else "")) for row in m.competency())
+        if rows!=self._skill_cache:
+            for item in self.skills.get_children():self.skills.delete(item)
+            for values in rows:self.skills.insert("","end",values=values)
+            self._skill_cache=rows
         key=(m.stage,m.message,len(m.practice),len(m.evaluation))
         if key!=self.last_summary:
             self.log.insert("end",m.stage.upper()+" — "+m.message+"\n");self.log.see("end");self.last_summary=key
-        self.camera()
+        if time.monotonic()-self._last_camera_tick>=.1:
+            self.camera();self._last_camera_tick=time.monotonic()
         if m.stage=="human" and self.last_stage!="human":self.root.after_idle(self.show_manual)
         self.last_stage=m.stage
         if m.stage=="review" and m.pending_review:

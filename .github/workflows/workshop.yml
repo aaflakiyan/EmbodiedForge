@@ -36,6 +36,8 @@ jobs:
         run: python -m pytest -q -s tests/test_workshop_docked.py
       - name: Actual dock, manual panel and shared PRISM viewer
         run: timeout 150s xvfb-run -a env MUJOCO_GL=glfw python -m embodiedforge.workshop_ui --dock-smoke
+      - name: Measure rendering and prediction overhead without altering trajectories
+        run: timeout 120s xvfb-run -a env MUJOCO_GL=glfw python -m embodiedforge.workshop_speed --out runs/workshop-speed.json
       - name: Require real station-to-station walking
         run: python -m embodiedforge.workshop_test --out runs/workshop-navigation.json
       - name: Verify all stations and return in one continuous scene
@@ -52,3 +54,4 @@ jobs:
             runs/workshop-navigation.json
             runs/workshop-full-route.json
             runs/workshop-work.json
+            runs/workshop-speed.json

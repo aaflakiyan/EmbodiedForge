@@ -28,7 +28,7 @@ class Workbench:
         root.title("EmbodiedForge | PRISM learning");style_ui(root,1.);root.geometry("660x840")
         self.source=tk.StringVar(value=self.records[-1]["source"]);self.scope=tk.StringVar(value=self.records[-1]["phase"])
         self.seed=tk.StringVar();self.height=tk.StringVar();self.epochs=tk.StringVar(value="40");self.n=tk.StringVar(value="5");self.steps=tk.StringVar(value="1000")
-        self.status=tk.StringVar(value="Ready");self.method=tk.StringVar(value="adaptive");self.detail=tk.StringVar()
+        self._last_camera_tick=0.;self.status=tk.StringVar(value="Ready");self.method=tk.StringVar(value="adaptive");self.detail=tk.StringVar()
         self.condition=tk.StringVar(value="nominal");self.method_label=tk.StringVar(value=METHODS["adaptive"]);self.compare_flags={k:tk.BooleanVar(value=k in ("pose","relative","nearest","bc","chunk","adaptive")) for k in COMPARE}
         p=ScrollPage(root);p.pack(fill="both",expand=True,padx=10,pady=8);p=p.body
         ttk.Label(p,text="PRISM | Learn from me",style="Title.TLabel").pack(anchor="w")
@@ -189,7 +189,8 @@ class Workbench:
         if self.future:self.status.set("TRAINING | "+self.progress)
         elif self.trial:self.status.set(f"{self.trial.method} | {self.env.phase} | {self.env.step_count} steps | "+(self.trial.result["reason"] if self.trial.done else "running" if self.running else "paused"))
         self.detail.set("Trained phases: "+(", ".join(self.policy.nets) if self.policy else "none")+" | Evidence: "+str(self.out)+(("\nSelected action: "+self.trial.trace[-1]["selected"]) if self.trial and self.trial.trace else "")+(("\nRecorded replay tip error: %.2f mm; finger error: %.4f rad"%(1000*self.trial.trace[-1]["replay_tip_error_m"],self.trial.trace[-1]["replay_finger_error_rad"])) if self.trial and self.trial.trace and "replay_tip_error_m" in self.trial.trace[-1] else ""))
-        self.camera()
+        if time.monotonic()-self._last_camera_tick>=.1:
+            self.camera();self._last_camera_tick=time.monotonic()
     def tick(self):
         if self.closed:return
         t=time.monotonic()

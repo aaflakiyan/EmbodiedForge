@@ -16,6 +16,7 @@ class DockedEnv(HandEnv):
     library_path="runs/workshop-mentor-library"
     def __init__(self,workshop,size=192,render=True):
         self.workshop=workshop;self.model=workshop.model;self.data=workshop.data;self.size=size
+        self.capture_observation_frames=False
         m=self.model
         self.renderer=mujoco.Renderer(m,height=size,width=size) if render else None
         self.camera=m.camera("overhead").id

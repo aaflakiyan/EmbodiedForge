@@ -55,7 +55,7 @@ class GuidanceMonitor:
     def update(self,obs,preview=False,manual=None):
         if not self.window.winfo_viewable():return
         env=self.env;name=CAMERAS[self.camera.get()]
-        if name=="overhead" and not preview:rgb,depth=obs["rgb"],obs["depth"]
+        if name=="overhead" and not preview and obs.get("rgb") is not None and obs.get("depth") is not None:rgb,depth=obs["rgb"],obs["depth"]
         else:
             env.renderer.update_scene(env.data,camera=name);rgb=env.renderer.render().copy()
             env.renderer.enable_depth_rendering()

@@ -169,7 +169,8 @@ class ContactEnv(G1Env):
         return t,grip
 
     def observe(self):
-        rgb,depth=self.camera_frames()
+        # State-based manipulation does not consume pixels. The docked UI requests real frames on demand.
+        rgb,depth=self.camera_frames() if getattr(self,"capture_observation_frames",True) else (None,None)
         targets,grip=self.desired()
         q=self.data.qpos[self.qids].copy();dq=self.data.qvel[self.vids].copy()
         tips=self.tip_positions()
