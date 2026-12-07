@@ -11,7 +11,19 @@ A research platform for geometry-aware, proprioceptively grounded robot learning
 </div>
 
 <!-- MEDIA:BEGIN -->
-> **See the robot in action:** [Simulation media and reproduction instructions](docs/media/README.md). The media pipeline renders real MuJoCo frames, not generated robot illustrations.
+<p align="center">
+  <img src="docs/media/workshop-overview.png" alt="Actual MuJoCo six-station workshop" width="100%">
+</p>
+<p align="center">
+  <img src="docs/media/walk-to-station.gif" alt="Actual Unitree G1 navigation to the right-hand station" width="68%">
+</p>
+<p align="center"><em>Actual MuJoCo simulation · physical walking and docking · GIF at 4× simulated speed</em></p>
+<p align="center">
+  <img src="docs/media/docked-station.png" alt="Docked humanoid with stationary support" width="48%">
+  <img src="docs/media/physical-practice.png" alt="Physical clearance practice with articulated hands" width="48%">
+</p>
+
+[Capture provenance](docs/media/capture.json) · [Reproduce these visuals](docs/media/README.md)
 <!-- MEDIA:END -->
 
 ## Why EmbodiedForge?
