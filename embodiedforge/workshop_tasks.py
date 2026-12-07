@@ -109,7 +109,10 @@ class WorkTask:
                 err=np.r_[err,.07*(want[:,0]-rot[:,0]),.07*(want[:,2]-rot[:,2])]
             delta=J.T@np.linalg.solve(J@J.T+.035**2*np.eye(len(err)),.65*err)
             r=self.m.jnt_range[self.j[i]]
-            self.d.ctrl[self.a[i]]=np.clip(self.d.qpos[self.q[i]]+np.clip(delta,-.075,.075),r[:,0],r[:,1])
+            # Gravity/bias compensation via commanded motor position; no external wrench or pose write.
+            kp=np.maximum(self.m.actuator_gainprm[self.a[i],0],1.)
+            bias=np.clip((self.d.qfrc_bias[self.v[i]]-self.d.qfrc_passive[self.v[i]])/kp,-.12,.12)
+            self.d.ctrl[self.a[i]]=np.clip(self.d.qpos[self.q[i]]+np.clip(delta,-.12,.12)+bias,r[:,0],r[:,1])
     def sample_contacts(self):
         normals=[[[] for _ in range(3)] for _ in range(2)]
         for k,c in enumerate(self.d.contact[:self.d.ncon]):
@@ -175,7 +178,7 @@ class WorkTask:
             if self.streak>=15:self.done=True;self.message="Physical outcome verified";return
         if self.task not in ("drawer","button") and any(self.d.xpos[self.m.body(self.body[i]).id,2]<.76 for i in self.active):self.failure="object fell";self.message="Object dropped";return
         if not self.manual and (self.phase_ticks>300 or self.ticks>1800):self.failure="phase timeout";self.message="No verified progress — human correction needed";return
-        self.message=f"{self.phase} | force {float(self.force.sum()):.2f} N"+(" | manual" if self.manual else "")
+        self.message=f"{self.phase} | force {float(self.force.sum()):.2f} N | error {1000*self.position_error():.0f} mm"+(" | manual" if self.manual else "")
     def take_human(self):
         if self.task is None:raise ValueError("Navigate to a station first")
         self.manual=True;self.failure=None;self.done=False;self.phase_ticks=0;self.manual_rotation=None;self.manual_joint=None;self.manual_fingers=self.d.ctrl[self.fa].copy()
@@ -215,6 +218,10 @@ class WorkTask:
         self.grip[arm]=value
         self.manual_fingers=self.d.ctrl[self.fa].copy()
         self.manual_fingers[arm]=self.finger_targets()[arm]
+    def position_error(self):
+        if self.task is None:return 0.
+        return float(max(np.linalg.norm(self.d.site_xpos[self.press if self.task=="button" else self.sites[i]]-self.target[i]) for i in self.active))
     def report(self):
         return dict(task=self.task,phase=self.phase,success=self.done,failure=self.failure,steps=self.ticks,
-            contacts=self.contacts,max_mechanism=self.max_mechanism,lift_height=self.lift_height,events=self.events.copy())
+            contacts=self.contacts,max_mechanism=self.max_mechanism,lift_height=self.lift_height,position_error_m=self.position_error(),
+            tip_positions=self.d.site_xpos[self.sites].tolist(),targets=self.target.tolist() if self.task else None,events=self.events.copy())

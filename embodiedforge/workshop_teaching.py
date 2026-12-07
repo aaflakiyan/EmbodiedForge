@@ -63,7 +63,7 @@ class Teaching:
             else:return
         r=e.model.jnt_range[w.j];fr=e.model.jnt_range[w.fj]
         # Use bounded measured-state increments, not joint-state assignment.
-        e.data.ctrl[w.a]=np.clip(e.data.qpos[w.q]+np.clip(a[:14].reshape(2,7),-.075,.075),r[:,:,0],r[:,:,1])
+        e.data.ctrl[w.a]=np.clip(e.data.qpos[w.q]+np.clip(a[:14].reshape(2,7),-.24,.24),r[:,:,0],r[:,:,1])
         e.data.ctrl[w.fa]=np.clip(a[14:].reshape(2,7),fr[:,:,0],fr[:,:,1])
         self.selected="learned "+self.method
     def after(self,before,a):
@@ -110,6 +110,7 @@ class Teaching:
         if decision=="redo":self.retry("analytical")
     def retry(self,method="analytical",scope=None):
         if self.pending:raise ValueError("Review demonstration first")
+        if method not in ("analytical","recorded","retrieval","bc"):raise ValueError("Unknown method")
         if method!="analytical" and not any(k[0]==self.e.active_task for k in self.approved):raise ValueError("Approve at least one verified skill for this task first")
         if self.start is None:raise ValueError("Navigate to a station first")
         snap=self.start

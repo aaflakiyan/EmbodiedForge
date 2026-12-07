@@ -121,7 +121,7 @@ class Workshop:
         self.data.qpos[self.q]=DEFAULT;self.data.ctrl[self.a]=DEFAULT
         self.last=np.zeros(29,np.float32);self.history=None;self.goal=None;self.arrived=None;self.status="Standing";self.ticks=0;self.goal_ticks=0;self.settle=0;self.path=[];self.travelled=0.;self.fallen=False;self.diagnostics=[];self.route=[];self.waypoint_ticks=0;self.stage="idle";self.active_task=None;self.requested=None;self.completed=[];self.stow_ticks=0;self.worker.reset()
         mujoco.mj_forward(self.model,self.data)
-        self.teaching.pending=None;self.teaching.start=None;self.teaching.trace=[];self.teaching.batch=[]
+        self.teaching.pending=None;self.teaching.start=None;self.teaching.trace=[];self.teaching.batch=[];self.teaching.evaluating=False
     def select(self,task):
         if task not in STATIONS:raise ValueError("Unknown station")
         if self.fallen:raise ValueError("Robot fell. Reset before navigating.")
@@ -188,7 +188,7 @@ class Workshop:
             self.model.actuator_gainprm[:]=self.walk_gain;self.model.actuator_biasprm[:]=self.walk_bias
     def take_human(self):
         if self.stage not in ("working","finished") or self.fallen:raise ValueError("Arrive at a station first")
-        self.worker.take_human();self.stage="working";self.work_gains(True)
+        self.teaching.batch=[];self.teaching.evaluating=False;self.worker.take_human();self.stage="working";self.work_gains(True)
     def resume_work(self):
         if self.stage!="working" or not self.worker.manual:raise ValueError("No manual work active")
         self.worker.manual=False;self.worker.manual_rotation=None;self.worker.manual_joint=None;self.worker.manual_fingers=None;self.worker.phase_ticks=0

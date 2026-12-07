@@ -16,7 +16,7 @@ class UI:
         self.root=root;self.env=Workshop();self.native=NativeViewport(self.env);self.closed=False;self.paused=False
         self.smoke=smoke;self.t0=time.monotonic();self.manual_window=None;self.review_window=None;self.last_stage=None;style_ui(root,1.);root.title("EmbodiedForge | Physical workshop")
         root.geometry("530x780");root.minsize(430,550)
-        p=ttk.Frame(root,padding=12);p.pack(fill="both",expand=True)
+        page=ScrollPage(root);page.pack(fill="both",expand=True,padx=10,pady=8);p=page.body
         ttk.Label(p,text="EmbodiedForge workshop",style="Title.TLabel").pack(anchor="w")
         ttk.Label(p,text="Six permanent stations · walk, turn, work · one continuous physics scene",wraplength=480).pack(anchor="w",pady=5)
         self.status=tk.StringVar(value="Standing");self.station=tk.StringVar(value="pick_left")
@@ -34,7 +34,7 @@ class UI:
         ttk.Button(p,text="Review demonstration",command=self.review).pack(fill="x",pady=3)
         self.method=tk.StringVar(value="retrieval")
         ttk.Combobox(p,textvariable=self.method,values=("analytical","recorded","retrieval","bc"),state="readonly").pack(fill="x")
-        ttk.Button(p,text="Retry / play selected method",command=lambda:self.call(lambda:self.env.teaching.retry(self.method.get()))).pack(fill="x",pady=3)
+        ttk.Button(p,text="Retry / play selected method",command=lambda:self.call(self.retry_selected)).pack(fill="x",pady=3)
         ttk.Button(p,text="Compare four methods from same recorded start",command=lambda:self.call(self.env.teaching.compare)).pack(fill="x",pady=3)
         self.speed=tk.IntVar(value=4)
         row=ttk.Frame(p);row.pack(fill="x");ttk.Label(row,text="Navigation speed (simulation)").pack(side="left")
@@ -66,6 +66,9 @@ class UI:
             with self.native.guard():fn()
             self.paused=False
         except Exception as exc:messagebox.showerror("Control",str(exc))
+    def retry_selected(self):
+        self.env.teaching.batch=[];self.env.teaching.evaluating=False
+        self.env.teaching.retry(self.method.get())
     def take_human(self):
         try:
             with self.native.guard():self.env.take_human()
