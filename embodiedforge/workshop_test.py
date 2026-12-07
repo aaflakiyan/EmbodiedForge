@@ -14,7 +14,7 @@ def run(out,route=None,work=False):
     for task in route:
         q=e.data.qpos.copy();e.select(task);assert np.array_equal(q,e.data.qpos)
         start=e.data.qpos[:3].copy();ticks=e.ticks;travel=e.report()["travelled_m"]
-        for _ in range(4700):
+        for _ in range(14500):
             e.step()
             if e.fallen or e.arrived==task or (e.goal is None and e.stage=="idle"):break
         result=e.report()

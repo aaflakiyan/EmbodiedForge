@@ -29,7 +29,7 @@ class WorkTask:
         self.tables={model.geom("top_"+k).id for k in ("pick_left","pick_right","dual_pick","tray","button","drawer")}
         self.reset()
     def reset(self):
-        self.task=None;self.phase="idle";self.ticks=0;self.phase_ticks=0;self.done=False;self.failure=None;self.message="";self.secure=np.zeros(2,bool);self.force=np.zeros((2,3));self.streak=0;self.contacts=0;self.max_mechanism=0.;self.lift_height=0.;self.events=[];self.manual=False
+        self.task=None;self.phase="idle";self.ticks=0;self.phase_ticks=0;self.done=False;self.failure=None;self.message="";self.secure=np.zeros(2,bool);self.force=np.zeros((2,3));self.streak=0;self.contacts=0;self.max_mechanism=0.;self.lift_height=0.;self.events=[];self.manual=False;self.manual_rotation=None;self.manual_joint=None;self.manual_fingers=None;self.selected_arm=0;self.mode="direct";self.grip=np.zeros(2)
     def start(self,task,station,point):
         self.reset();self.task=task;self.station=station;self.point=point;self.phase="approach"
         self.active=(0,1) if task in ("dual_pick","tray") else (1,) if task=="pick_right" else (0,)
@@ -40,7 +40,7 @@ class WorkTask:
         self.start_centres={i:self.centre(i) for i in self.active}
         self.goals={i:np.r_[point(task,.02 if task=="tray" else -.16, (.085 if i==0 else -.085) if task=="tray" else (.28 if i==0 else -.28)),.80+(.078 if task=="tray" else .047)] for i in self.active}
         self.target=self.d.site_xpos[self.sites].copy();self.arm_targets=self.d.qpos[self.q].copy();self.grip=np.zeros(2)
-        self.message="Approach object"
+        self.message="Raise hands above work surface";self.phase="clearance"
     def centre(self,i):
         return self.d.geom_xpos[self.geom[i]].copy()
     def change(self,p):
@@ -50,6 +50,16 @@ class WorkTask:
         r=self.m.jnt_range[self.fj];return np.clip(a,r[:,:,0],r[:,:,1])
     def stow(self):
         self.manual=False;self.grip=np.zeros(2)
+    def freeze(self):
+        self.hold_arm=self.d.qpos[self.q].copy();self.hold_fingers=self.d.ctrl[self.fa].copy()
+    def hold(self):
+        self.d.ctrl[self.a]=self.hold_arm;self.d.ctrl[self.fa]=self.hold_fingers
+    def begin_withdraw(self):
+        self.stow();self.manual_fingers=None;self.withdraw_target=self.d.site_xpos[self.sites].copy()
+        for i in self.active:self.withdraw_target[i]+=self.R@np.array([-.12,0,.15])
+    def withdraw(self):
+        for i in self.active:self.ik(i,self.sites[i],self.withdraw_target[i],None)
+        self.d.ctrl[self.fa]=self.finger_targets()
     def command_stow(self,policy_targets,policy_act):
         self.stow()
         self.d.ctrl[self.fa]=self.finger_targets()
@@ -61,7 +71,9 @@ class WorkTask:
         for i in self.active:
             centre=self.centre(i);sid=self.press if self.task=="button" else self.sites[i]
             if self.manual:
-                target=self.target[i];want=None
+                target=self.target[i];want=None if self.manual_rotation is None else self.manual_rotation[i]
+            elif self.phase=="clearance":
+                target=centre+self.R@np.array([-.16,0,.19]);want=None;self.grip[i]=0.
             elif self.task=="button":
                 target=centre+[0,0,.09 if self.phase=="approach" else -.005]
                 want=self.R@np.array([[0,0,1],[0,1,0],[-1,0,0]])
@@ -83,6 +95,11 @@ class WorkTask:
             else:
                 target=self.target[i]+self.R@np.array([-.08,0,.07]);want=self.R;self.grip[i]=0.
             if not self.manual and self.phase not in ("release","retreat"):self.target[i]=target
+            if self.manual and self.manual_joint is not None and i==self.selected_arm:
+                self.d.ctrl[self.a[i]]=self.manual_joint
+            else:self.ik(i,sid,target,want)
+        self.d.ctrl[self.fa]=self.finger_targets() if self.manual_fingers is None else self.manual_fingers
+    def ik(self,i,sid,target,want):
             jac=np.zeros((3,self.m.nv));jr=jac.copy()
             mujoco.mj_jacSite(self.m,self.d,jac,jr,int(sid))
             J=jac[:,self.v[i]];err=target-self.d.site_xpos[sid]
@@ -92,8 +109,7 @@ class WorkTask:
                 err=np.r_[err,.07*(want[:,0]-rot[:,0]),.07*(want[:,2]-rot[:,2])]
             delta=J.T@np.linalg.solve(J@J.T+.035**2*np.eye(len(err)),.65*err)
             r=self.m.jnt_range[self.j[i]]
-            self.d.ctrl[self.a[i]]=np.clip(self.d.qpos[self.q[i]]+np.clip(delta,-.12,.12),r[:,0],r[:,1])
-        self.d.ctrl[self.fa]=self.finger_targets()
+            self.d.ctrl[self.a[i]]=np.clip(self.d.qpos[self.q[i]]+np.clip(delta,-.075,.075),r[:,0],r[:,1])
     def sample_contacts(self):
         normals=[[[] for _ in range(3)] for _ in range(2)]
         for k,c in enumerate(self.d.contact[:self.d.ncon]):
@@ -117,7 +133,9 @@ class WorkTask:
         if self.table_hit and not self.manual:self.failure="table contact";self.message="Robot contacted table";return
         good=all(self.secure[i] for i in self.active)
         close=all(np.linalg.norm(self.d.site_xpos[self.press if self.task=="button" else self.sites[i]]-self.target[i])<.025 for i in self.active)
-        if self.task=="button":
+        if self.phase=="clearance":
+            if close:self.change("approach")
+        elif self.task=="button":
             q=float(self.d.joint("workshop_button_joint").qpos[0]);self.max_mechanism=max(self.max_mechanism,q)
             if self.phase=="approach" and close:self.change("press")
             if self.phase=="press" and q>=.016 and self.button_hit:self.done=True;self.message="Physical button travel verified";return
@@ -153,14 +171,43 @@ class WorkTask:
         self.message=f"{self.phase} | force {float(self.force.sum()):.2f} N"+(" | manual" if self.manual else "")
     def take_human(self):
         if self.task is None:raise ValueError("Navigate to a station first")
-        self.manual=True;self.failure=None;self.done=False;self.phase_ticks=0
+        self.manual=True;self.failure=None;self.done=False;self.phase_ticks=0;self.manual_rotation=None;self.manual_joint=None;self.manual_fingers=self.d.ctrl[self.fa].copy()
         self.target=self.d.site_xpos[self.sites].copy()
         if self.task=="button":self.target[0]=self.d.site_xpos[self.press]
     def jog(self,arm,axis,cm):
         if not self.manual or arm not in self.active:raise ValueError("Select an active hand and take manual control")
         sid=self.press if self.task=="button" else self.sites[arm]
-        self.target[arm]=self.d.site_xpos[sid]+self.R[:,axis]*(cm/100)
+        self.stop_jog();self.selected_arm=arm;self.target[arm]=self.d.site_xpos[sid]+self.R[:,axis]*(cm/100)
         self.phase_ticks=0
+    def stop_jog(self):
+        if not self.manual:raise ValueError("Take control first")
+        self.target=self.d.site_xpos[self.sites].copy()
+        if self.task=="button":self.target[0]=self.d.site_xpos[self.press]
+        self.manual_rotation=None;self.manual_joint=None
+    def rotate(self,arm,axis,degrees):
+        self.stop_jog()
+        if arm not in self.active:raise ValueError("Select active hand")
+        self.selected_arm=arm
+        self.manual_rotation=self.d.site_xmat[self.sites].reshape(2,3,3).copy()
+        sid=self.press if self.task=="button" else self.sites[arm]
+        v=self.R[:,axis];m=np.zeros(9);mujoco.mju_axisAngle2Quat(q:=np.zeros(4),v,np.deg2rad(degrees));mujoco.mju_quat2Mat(m,q)
+        self.manual_rotation[arm]=m.reshape(3,3)@self.d.site_xmat[sid].reshape(3,3)
+    def joint_jog(self,arm,joint,degrees):
+        self.stop_jog()
+        if arm not in self.active:raise ValueError("Select active hand")
+        self.selected_arm=arm;self.manual_joint=self.d.qpos[self.q[arm]].copy()
+        r=self.m.jnt_range[self.j[arm,joint]]
+        self.manual_joint[joint]=np.clip(self.manual_joint[joint]+np.deg2rad(degrees),*r)
+    def finger(self,arm,joint,delta):
+        if not self.manual or arm not in self.active:raise ValueError("Take control and select active hand")
+        self.manual_fingers=self.d.ctrl[self.fa].copy()
+        r=self.m.jnt_range[self.fj[arm,joint]]
+        self.manual_fingers[arm,joint]=np.clip(self.manual_fingers[arm,joint]+delta,*r)
+    def set_grip(self,arm,value):
+        if not self.manual or arm not in self.active:raise ValueError("Take control and select active hand")
+        self.grip[arm]=value
+        self.manual_fingers=self.d.ctrl[self.fa].copy()
+        self.manual_fingers[arm]=self.finger_targets()[arm]
     def report(self):
         return dict(task=self.task,phase=self.phase,success=self.done,failure=self.failure,steps=self.ticks,
             contacts=self.contacts,max_mechanism=self.max_mechanism,lift_height=self.lift_height,events=self.events.copy())

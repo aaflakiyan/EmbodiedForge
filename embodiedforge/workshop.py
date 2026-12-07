@@ -117,7 +117,7 @@ class Workshop:
         mujoco.mj_resetData(self.model,self.data)
         self.data.qpos[:7]=[0,STATIONS["pick_left"][1],.79,np.sqrt(.5),0,0,np.sqrt(.5)]
         self.data.qpos[self.q]=DEFAULT;self.data.ctrl[self.a]=DEFAULT
-        self.last=np.zeros(29,np.float32);self.history=None;self.goal=None;self.arrived=None;self.status="Standing";self.ticks=0;self.goal_ticks=0;self.settle=0;self.path=[];self.travelled=0.;self.fallen=False;self.diagnostics=[];self.route=[];self.stage="idle";self.active_task=None;self.requested=None;self.completed=[];self.stow_ticks=0;self.worker.reset()
+        self.last=np.zeros(29,np.float32);self.history=None;self.goal=None;self.arrived=None;self.status="Standing";self.ticks=0;self.goal_ticks=0;self.settle=0;self.path=[];self.travelled=0.;self.fallen=False;self.diagnostics=[];self.route=[];self.waypoint_ticks=0;self.stage="idle";self.active_task=None;self.requested=None;self.completed=[];self.stow_ticks=0;self.worker.reset()
         mujoco.mj_forward(self.model,self.data)
     def select(self,task):
         if task not in STATIONS:raise ValueError("Unknown station")
@@ -125,10 +125,10 @@ class Workshop:
         self.requested=task
         if self.stage in ("working","finished","stow"):
             # Never walk away with an extended hand or an intentional grasp.
-            self.stage="stow";self.stow_ticks=0;self.status="Release and stow before moving";self.worker.stow()
+            self.stage="stow";self.stow_ticks=0;self.status="Release and withdraw before moving";self.worker.begin_withdraw();self.work_gains(True)
         else:self.plan(task)
     def plan(self,task):
-        self.goal=task;self.arrived=None;self.goal_ticks=0;self.settle=0
+        self.goal=task;self.arrived=None;self.goal_ticks=0;self.waypoint_ticks=0;self.settle=0
         pos=self.data.qpos[:2];yaw=self.yaw()
         cx,cy,face=STATIONS[task]
         route=[]
@@ -148,12 +148,12 @@ class Workshop:
         threshold=.11 if kind=="dock" else .15
         cmd=np.zeros(3)
         # Turn on the spot before commanding translation. No prescribed base motion.
-        if kind!="turn" and abs(turn)<.28 and distance>threshold:
+        if kind!="turn" and abs(turn)<.38 and distance>threshold:
             v=rotation(yaw).T@(err*1.5)
             cmd[:2]=np.clip(v,[-.45,-.22],[.55,.22])
             if abs(cmd[0])<.17 and abs(v[0])>.045:cmd[0]=np.sign(v[0])*.17
-        cmd[2]=np.clip(turn*1.6,-.45,.45)
-        if abs(turn)>.09 and abs(cmd[2])<.25:cmd[2]=np.sign(turn)*.25
+        cmd[2]=np.clip(turn*1.6,-.55,.55)
+        if abs(turn)>.09 and abs(cmd[2])<.32:cmd[2]=np.sign(turn)*.32
         if abs(turn)<.08:cmd[2]=0
         self.status=f"{TASKS[self.goal]} | {kind} | {distance:.2f} m | heading error {np.rad2deg(turn):.0f}°"
         return cmd
@@ -164,13 +164,13 @@ class Workshop:
         aligned=abs(angle(heading-self.yaw()))<(.14 if kind=="dock" else .18)
         self.settle=self.settle+1 if (kind=="turn" or dist<(.145 if kind=="dock" else .19)) and velocity<.18 and aligned else 0
         if self.settle>=12:
-            self.route.pop(0);self.settle=0
+            self.route.pop(0);self.settle=0;self.waypoint_ticks=0
             if not self.route:
                 self.arrived=self.goal;self.goal=None;self.active_task=self.arrived
                 self.stage="working";self.worker.start(self.active_task,STATIONS[self.active_task],point)
                 self.work_gains(True)
                 self.status="Working at "+TASKS[self.active_task]
-        if self.goal_ticks>=4500 and self.goal is not None:
+        if self.waypoint_ticks>=3500 and self.goal is not None:
             self.status="Navigation timed out — station not reached";self.goal=None;self.route=[];self.stage="idle"
     def work_gains(self,enabled):
         if enabled:
@@ -183,7 +183,7 @@ class Workshop:
         self.worker.take_human();self.stage="working";self.work_gains(True)
     def resume_work(self):
         if self.stage!="working" or not self.worker.manual:raise ValueError("No manual work active")
-        self.worker.manual=False;self.worker.phase_ticks=0
+        self.worker.manual=False;self.worker.manual_rotation=None;self.worker.manual_joint=None;self.worker.manual_fingers=None;self.worker.phase_ticks=0
     def terms(self,cmd):
         R=self.data.xmat[self.pelvis].reshape(3,3)
         velocity=np.empty(6);mujoco.mj_objectVelocity(self.model,self.data,mujoco.mjtObj.mjOBJ_BODY,self.pelvis,velocity,1)
@@ -198,13 +198,16 @@ class Workshop:
         if self.fallen:return
         cmd=np.zeros(3)
         if self.stage=="navigate":
-            cmd=self.navigation_command();self.goal_ticks+=1
+            cmd=self.navigation_command();self.goal_ticks+=1;self.waypoint_ticks+=1
         self.last=self.net.run(None,{self.input:self.observation(cmd)})[0].reshape(29)
         if not np.isfinite(self.last).all():raise RuntimeError("Nonfinite walking action")
         bounds=self.model.jnt_range[self.joints]
         self.data.ctrl[self.a]=np.clip(DEFAULT+.25*self.last,bounds[:,0],bounds[:,1])
         if self.stage=="working":self.worker.command()
-        elif self.stage in ("finished","stow"):self.worker.command_stow(self.data.ctrl[self.a].copy(),self.a)
+        elif self.stage=="stow":
+            if self.stow_ticks<100:self.worker.withdraw()
+            else:self.worker.command_stow(self.data.ctrl[self.a].copy(),self.a)
+        elif self.stage=="finished":self.worker.hold()
         for _ in range(10):
             mujoco.mj_step(self.model,self.data)
             if self.stage=="working":self.worker.sample_contacts()
@@ -221,11 +224,11 @@ class Workshop:
             self.worker.update()
             self.status=f"{TASKS[self.active_task]} | {self.worker.phase} | {self.worker.message}"
             if self.worker.done or self.worker.failure:
-                self.completed.append(self.worker.report());self.stage="finished";self.work_gains(False)
+                self.completed.append(self.worker.report());self.stage="finished";self.worker.freeze()
                 self.status=("Completed: " if self.worker.done else "Needs help: ")+TASKS[self.active_task]+" | "+self.worker.message
         elif self.stage=="stow":
             self.stow_ticks+=1
-            if self.stow_ticks>=90:
+            if self.stow_ticks>=200:
                 self.work_gains(False);self.plan(self.requested)
     def report(self):
         return dict(status=self.status,arrived=self.arrived,fallen=self.fallen,stage=self.stage,yaw=self.yaw(),task=self.active_task,work=self.worker.report(),completed=self.completed,steps=self.ticks,position=self.data.qpos[:3].tolist(),
