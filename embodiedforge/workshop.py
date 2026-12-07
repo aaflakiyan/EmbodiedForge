@@ -6,6 +6,7 @@ import numpy as np
 import mujoco
 from .hands import HAND_MODEL,FINGERS,OPEN,CLOSED
 from .workshop_tasks import WorkTask
+from .workshop_teaching import Teaching
 from .manipulation import TASKS
 from .g1 import JOINTS
 
@@ -90,7 +91,7 @@ def workshop_model():
     return mujoco.MjModel.from_xml_string(ET.tostring(root,encoding="unicode"))
 
 class Workshop:
-    def __init__(self,policy_path=None):
+    def __init__(self,policy_path=None,teaching_out=None):
         import onnxruntime as ort
         path=Path(policy_path or ASSETS/"policy.onnx")
         if not path.is_file():raise FileNotFoundError("Run python scripts/fetch_walk_policy.py first")
@@ -111,6 +112,7 @@ class Workshop:
         if self.net.get_inputs()[0].shape[-1]!=480 or self.net.get_outputs()[0].shape[-1]!=29:raise ValueError("Unexpected locomotion policy dimensions")
         self.worker=WorkTask(self.model,self.data)
         self.walk_gain=self.model.actuator_gainprm.copy();self.walk_bias=self.model.actuator_biasprm.copy()
+        self.teaching=Teaching(self,teaching_out)
         self.reset()
     def reset(self):
         self.model.actuator_gainprm[:]=self.walk_gain;self.model.actuator_biasprm[:]=self.walk_bias
@@ -119,9 +121,15 @@ class Workshop:
         self.data.qpos[self.q]=DEFAULT;self.data.ctrl[self.a]=DEFAULT
         self.last=np.zeros(29,np.float32);self.history=None;self.goal=None;self.arrived=None;self.status="Standing";self.ticks=0;self.goal_ticks=0;self.settle=0;self.path=[];self.travelled=0.;self.fallen=False;self.diagnostics=[];self.route=[];self.waypoint_ticks=0;self.stage="idle";self.active_task=None;self.requested=None;self.completed=[];self.stow_ticks=0;self.worker.reset()
         mujoco.mj_forward(self.model,self.data)
+        self.teaching.pending=None;self.teaching.start=None;self.teaching.trace=[];self.teaching.batch=[]
     def select(self,task):
         if task not in STATIONS:raise ValueError("Unknown station")
         if self.fallen:raise ValueError("Robot fell. Reset before navigating.")
+        if self.teaching.pending:raise ValueError("Review the current demonstration before changing station")
+        if self.stage=="working" and self.teaching.trace:
+            self.teaching.finish("Task switch requested")
+            if self.teaching.pending:raise ValueError("Review current demonstration first, then select next task")
+        self.teaching.batch=[];self.teaching.evaluating=False
         self.requested=task
         if self.stage in ("working","finished","stow"):
             # Never walk away with an extended hand or an intentional grasp.
@@ -168,7 +176,7 @@ class Workshop:
             if not self.route:
                 self.arrived=self.goal;self.goal=None;self.active_task=self.arrived
                 self.stage="working";self.worker.start(self.active_task,STATIONS[self.active_task],point)
-                self.work_gains(True)
+                self.work_gains(True);self.teaching.arrive()
                 self.status="Working at "+TASKS[self.active_task]
         if self.waypoint_ticks>=3500 and self.goal is not None:
             self.status="Navigation timed out — station not reached";self.goal=None;self.route=[];self.stage="idle"
@@ -195,7 +203,7 @@ class Workshop:
             for buf,v in zip(self.history,terms):buf.append(v.copy())
         return np.concatenate([v for buf in self.history for v in buf]).astype(np.float32)[None]
     def step(self):
-        if self.fallen:return
+        if self.fallen or self.stage=="review":return
         cmd=np.zeros(3)
         if self.stage=="navigate":
             cmd=self.navigation_command();self.goal_ticks+=1;self.waypoint_ticks+=1
@@ -203,7 +211,10 @@ class Workshop:
         if not np.isfinite(self.last).all():raise RuntimeError("Nonfinite walking action")
         bounds=self.model.jnt_range[self.joints]
         self.data.ctrl[self.a]=np.clip(DEFAULT+.25*self.last,bounds[:,0],bounds[:,1])
-        if self.stage=="working":self.worker.command()
+        before=None
+        if self.stage=="working":
+            before=self.teaching.before();self.worker.command();self.teaching.action(before)
+            action=np.r_[(self.data.ctrl[self.worker.a]-self.data.qpos[self.worker.q]).ravel(),self.data.ctrl[self.worker.fa].ravel()]
         elif self.stage=="stow":
             if self.stow_ticks<100:self.worker.withdraw()
             else:self.worker.command_stow(self.data.ctrl[self.a].copy(),self.a)
@@ -218,14 +229,19 @@ class Workshop:
         if self.ticks%100==0:self.diagnostics.append(dict(tick=self.ticks,stage=self.stage,command=cmd.tolist(),base=self.data.qpos[:7].tolist(),phase=self.worker.phase))
         R=self.data.xmat[self.pelvis].reshape(3,3)
         if self.data.qpos[2]<.48 or R[2,2]<.5:
-            self.fallen=True;self.status="Fall detected — physical execution failed";return
+            self.fallen=True;self.status="Fall detected — physical execution failed"
+            if before is not None:
+                self.worker.failure="fall";self.teaching.after(before,action);self.teaching.finish("Fall detected")
+            return
         if self.stage=="navigate":self.after_navigation()
         elif self.stage=="working":
-            self.worker.update()
+            self.worker.update();self.teaching.after(before,action)
             self.status=f"{TASKS[self.active_task]} | {self.worker.phase} | {self.worker.message}"
             if self.worker.done or self.worker.failure:
                 self.completed.append(self.worker.report());self.stage="finished";self.worker.freeze()
+                self.teaching.finish()
                 self.status=("Completed: " if self.worker.done else "Needs help: ")+TASKS[self.active_task]+" | "+self.worker.message
+                if self.stage!="review":self.teaching.next()
         elif self.stage=="stow":
             self.stow_ticks+=1
             if self.stow_ticks>=200:

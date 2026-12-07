@@ -29,7 +29,7 @@ class WorkTask:
         self.tables={model.geom("top_"+k).id for k in ("pick_left","pick_right","dual_pick","tray","button","drawer")}
         self.reset()
     def reset(self):
-        self.task=None;self.phase="idle";self.ticks=0;self.phase_ticks=0;self.done=False;self.failure=None;self.message="";self.secure=np.zeros(2,bool);self.force=np.zeros((2,3));self.streak=0;self.contacts=0;self.max_mechanism=0.;self.lift_height=0.;self.events=[];self.manual=False;self.manual_rotation=None;self.manual_joint=None;self.manual_fingers=None;self.selected_arm=0;self.mode="direct";self.grip=np.zeros(2)
+        self.task=None;self.phase="idle";self.ticks=0;self.phase_ticks=0;self.done=False;self.failure=None;self.message="";self.secure=np.zeros(2,bool);self.force=np.zeros((2,3));self.streak=0;self.contacts=0;self.max_mechanism=0.;self.lift_height=0.;self.events=[];self.manual=False;self.manual_rotation=None;self.manual_joint=None;self.manual_fingers=None;self.selected_arm=0;self.mode="direct";self.grip=np.zeros(2);self.variant=0
     def start(self,task,station,point):
         self.reset();self.task=task;self.station=station;self.point=point;self.phase="approach"
         self.active=(0,1) if task in ("dual_pick","tray") else (1,) if task=="pick_right" else (0,)
@@ -73,13 +73,13 @@ class WorkTask:
             if self.manual:
                 target=self.target[i];want=None if self.manual_rotation is None else self.manual_rotation[i]
             elif self.phase=="clearance":
-                target=centre+self.R@np.array([-.16,0,.19]);want=None;self.grip[i]=0.
+                target=centre+self.R@np.array([-.16,0,.19+.02*(self.variant%3)]);want=None;self.grip[i]=0.
             elif self.task=="button":
                 target=centre+[0,0,.09 if self.phase=="approach" else -.005]
                 want=self.R@np.array([[0,0,1],[0,1,0],[-1,0,0]])
                 self.grip[i]=0.
             elif self.phase=="approach":
-                target=centre+self.R@np.array([-.10,0,.065]);want=self.R;self.grip[i]=0.
+                target=centre+self.R@np.array([-.10,0,.065+.015*(self.variant%3)]);want=self.R;self.grip[i]=0.
             elif self.phase=="engage":
                 target=centre;want=self.R;self.grip[i]=0.
             elif self.phase=="close":
@@ -133,6 +133,13 @@ class WorkTask:
         if self.table_hit and not self.manual:self.failure="table contact";self.message="Robot contacted table";return
         good=all(self.secure[i] for i in self.active)
         close=all(np.linalg.norm(self.d.site_xpos[self.press if self.task=="button" else self.sites[i]]-self.target[i])<.025 for i in self.active)
+        if self.manual and self.phase in ("clearance","approach","engage"):
+            # Manual targets alone are not evidence of reaching the semantic phase goal.
+            targets=[]
+            for i in self.active:
+                off=np.array([-.16,0,.19]) if self.phase=="clearance" else (np.array([0,0,.09]) if self.task=="button" else np.array([-.10,0,.065])) if self.phase=="approach" else np.zeros(3)
+                targets.append(np.linalg.norm(self.d.site_xpos[self.press if self.task=="button" else self.sites[i]]-(self.centre(i)+self.R@off))<.04)
+            close=all(targets)
         if self.phase=="clearance":
             if close:self.change("approach")
         elif self.task=="button":
