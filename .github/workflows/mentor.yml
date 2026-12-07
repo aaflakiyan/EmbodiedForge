@@ -1,0 +1,67 @@
+name: Autonomous teacher qualification
+on:
+  push:
+    paths:
+      - 'embodiedforge/mentor*.py'
+      - 'embodiedforge/prism*.py'
+      - 'tests/test_prism.py'
+      - 'tests/test_prism_methods.py'
+      - 'embodiedforge/skills.py'
+      - 'embodiedforge/skill_player.py'
+      - 'tests/test_skills.py'
+      - 'embodiedforge/demo_review.py'
+      - 'tests/test_demo_review.py'
+      - 'tests/test_manual_control.py'
+      - 'embodiedforge/hands.py'
+      - 'tests/test_hands.py'
+      - 'tests/test_mentor.py'
+      - '.github/workflows/mentor.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      MUJOCO_GL: osmesa
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: sudo apt-get update && sudo apt-get install -y libosmesa6 libgl1 xvfb xauth python3-tk
+      - run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+          python scripts/fetch_assets.py
+      - name: Manual recovery regression (actual MuJoCo plus forced rejection)
+        run: python -m pytest -q tests/test_manual_control.py
+      - name: Model training, command rejection and failure-to-help checks
+        run: python -m pytest -q tests/test_mentor.py tests/test_skills.py tests/test_demo_review.py
+      - name: PRISM approved physical replay and 28-channel learning
+        run: python -m pytest -q tests/test_prism.py tests/test_prism_methods.py
+      - name: PRISM actual simulation benchmark
+        run: |
+          python -m embodiedforge.prism_fixture --out runs/prism-example
+          python -m embodiedforge.prism_bench --session runs/prism-example --out runs/prism-benchmark --scope clearance --variations 2 --epochs 5 --trials 2 --steps 100 --workers 2 --conditions nominal higher
+      - name: PRISM native viewer and RGB-D smoke
+        run: timeout 120s xvfb-run -a -s '-screen 0 1920x1080x24' env MUJOCO_GL=glfw python -m embodiedforge.prism_ui --session runs/prism-example --smoke
+      - name: Native viewer, camera and human correction
+        run: timeout 120s xvfb-run -a -s '-screen 0 1920x1080x24' env MUJOCO_GL=glfw python -m embodiedforge.mentor_ui --smoke
+      - name: Independent replay GUI and scope selector
+        run: timeout 120s xvfb-run -a -s '-screen 0 1920x1080x24' env MUJOCO_GL=glfw python -m embodiedforge.skill_player --smoke
+      - name: Autonomous learning and held-out button trials
+        run: python -m embodiedforge.mentor_run --task 'press the button' --out runs/mentor-button --attempts 3 --epochs 5 --steps 160 --trials 1
+      - name: Autonomous practice or explicit failure on pick and place
+        run: python -m embodiedforge.mentor_run --task 'move the orange block to the green goal' --out runs/mentor-pick --attempts 3 --epochs 5 --steps 250 --trials 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mentor-evidence
+          path: |
+            runs/mentor-button/
+            runs/mentor-pick/
+            runs/prism-example/
+            runs/prism-benchmark/

@@ -1,0 +1,50 @@
+name: G1 MuJoCo validation
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  physics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      MUJOCO_GL: osmesa
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install headless OpenGL
+        run: sudo apt-get update && sudo apt-get install -y libosmesa6 libgl1 xvfb xauth python3-tk
+      - name: Install CPU PyTorch and MuJoCo
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+          python -c "import mujoco; print('MuJoCo', mujoco.__version__)"
+      - name: Download pinned Unitree G1 assets
+        run: |
+          python scripts/fetch_assets.py
+          python scripts/fetch_walk_policy.py
+      - name: Validate physics and ACT
+        run: python -m pytest -q
+      - name: Matched-seed integration smoke benchmark
+        run: python -m embodiedforge.benchmark --demos 2 --epochs 1 --trials 1 --steps 12 --heights .75 .80 .85 --out runs/ci
+      - name: Laboratory worker smoke test (all three learned methods)
+        run: python -m embodiedforge.lab --out runs/lab-ci --methods bc act diffusion --demos 1 --epochs 1 --steps 2 --trials 1 --test-heights .80 --evaluate
+      - name: Classical-only evaluation (no model required)
+        run: python -m embodiedforge.lab --mode evaluate --out runs/expert-ci --steps 2 --trials 1 --test-heights .80
+      - name: Native viewer and task-control smoke test under virtual display
+        run: timeout 180s xvfb-run -a -s '-screen 0 1600x1000x24' env MUJOCO_GL=glfw python -m embodiedforge.dashboard --smoke --quality 960
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g1-validation
+          path: |
+            runs/ci/
+            runs/lab-ci/
+            runs/expert-ci/
+            runs/lab/
+          if-no-files-found: warn
