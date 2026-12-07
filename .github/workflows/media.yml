@@ -6,7 +6,6 @@ on:
       - 'embodiedforge/workshop_media.py'
       - '.github/workflows/media.yml'
       - 'scripts/publish_workshop_media.py'
-      - 'docs/media/platform-screenshot.webp'
   workflow_dispatch:
 permissions:
   contents: write
