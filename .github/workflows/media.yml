@@ -5,6 +5,8 @@ on:
     paths:
       - 'embodiedforge/workshop_media.py'
       - '.github/workflows/media.yml'
+      - 'scripts/publish_workshop_media.py'
+      - 'docs/media/platform-screenshot.webp'
   workflow_dispatch:
 permissions:
   contents: write
@@ -34,35 +36,10 @@ jobs:
       - name: Publish verified images and GIF to README
         if: github.ref == 'refs/heads/main'
         run: |
-          python - <<'PY'
-          from pathlib import Path
-          p=Path("README.md")
-          s=p.read_text(encoding="utf-8")
-          start="<!-- MEDIA:BEGIN -->"
-          end="<!-- MEDIA:END -->"
-          i=s.index(start)+len(start)
-          j=s.index(end,i)
-          block="""
-          <p align="center">
-            <img src="docs/media/workshop-overview.png" alt="Actual MuJoCo six-station workshop" width="100%">
-          </p>
-          <p align="center">
-            <img src="docs/media/walk-to-station.gif" alt="Actual Unitree G1 navigation to the right-hand station" width="68%">
-          </p>
-          <p align="center"><em>Actual MuJoCo simulation · physical walking and docking · GIF at 4× simulated speed</em></p>
-          <p align="center">
-            <img src="docs/media/docked-station.png" alt="Docked humanoid with stationary support" width="48%">
-            <img src="docs/media/physical-practice.png" alt="Physical clearance practice with articulated hands" width="48%">
-          </p>
-
-          [Capture provenance](docs/media/capture.json) · [Reproduce these visuals](docs/media/README.md)
-
-          """
-          p.write_text(s[:i]+"\n"+block.strip()+"\n"+s[j:],encoding="utf-8")
-          PY
+          python scripts/publish_workshop_media.py
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add README.md docs/media/
           if git diff --cached --quiet; then exit 0; fi
-          git commit -m "Publish genuine MuJoCo workshop screenshots and navigation GIF"
+          git commit -m "Publish actual six-task montage and walking/tray GIFs"
           git push origin HEAD:main
