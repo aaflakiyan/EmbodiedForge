@@ -13,7 +13,7 @@ from .native import NativeViewport
 class WorkshopStudio(Studio):
     def __init__(self,root,smoke=False):
         self.workshop=Workshop(supported=True);env=DockedEnv(self.workshop);native=NativeViewport(env)
-        self.pending_task=None;self.child=None;self.nav_speed=tk.IntVar(value=4);self.nav_status=tk.StringVar(value="Select a task, then Teach yourself")
+        self.pending_task=None;self.child=None;self.last_sessions={};self.nav_speed=tk.IntVar(value=4);self.nav_status=tk.StringVar(value="Select a task, then Teach yourself")
         super().__init__(root,smoke,env,native)
         root.title("EmbodiedForge | Complete workshop Teacher")
         self.overview()
@@ -43,7 +43,8 @@ class WorkshopStudio(Studio):
         if self.child:return
         if self.workshop.fallen:
             messagebox.showinfo("Navigation","The robot fell. Close/relaunch to explicitly reset the scene.");return
-        if self.pending_task:self.workshop.select(self.pending_task)
+        if self.pending_task:
+            with self.native.guard():self.workshop.select(self.pending_task)
     def start(self):
         if self.child:messagebox.showinfo("Workshop","Close the policy comparison panel before changing tasks.");return
         try:task=compile_task(self.instruction.get())["task"]
@@ -54,11 +55,13 @@ class WorkshopStudio(Studio):
             messagebox.showinfo("Workshop","Finish and review the active human demonstration before switching tasks.");return
         if self.session and self.session.task==task:
             messagebox.showinfo("Session","Use New session for a new experiment at this table.");return
-        if self.session:self.new()
+        if self.session:
+            self.last_sessions[self.session.task]=str(self.session.out);self.new()
         self.pending_task=task;self.running=False
         if self.workshop.stage=="docked" and self.workshop.arrived==task:
             self.pending_task=None
-            if self.env.task!=task:self.env.activate(task)
+            if self.env.task!=task:
+                with self.native.guard():self.env.activate(task)
             super().start();return
         try:
             with self.native.guard():self.workshop.select(task)
@@ -74,11 +77,12 @@ class WorkshopStudio(Studio):
         self.child=None
         # Child trials reset the shared physics; do not resume stale Teacher state.
         self.running=False
-        if self.session:self.session.close();self.session=None
+        if self.session:
+            self.last_sessions[self.session.task]=str(self.session.out);self.session.close();self.session=None
         self.obs=self.env.obs;self.status.set("Docked — start a new Teacher session or reopen a recording")
     def prism(self):
         if self.child:return
-        path=str(self.session.out) if self.session else filedialog.askdirectory(title="Choose a recorded docked Teacher session")
+        path=str(self.session.out) if self.session else self.last_sessions.get(self.env.task) or filedialog.askdirectory(title="Choose a recorded docked Teacher session")
         if not path:return
         if self.workshop.stage!="docked":messagebox.showinfo("PRISM","Dock at the task first.");return
         if self.session and self.session.stage=="learning":messagebox.showinfo("PRISM","Wait until Teacher training finishes.");return
@@ -125,6 +129,8 @@ class WorkshopStudio(Studio):
                         self.env.activate(self.pending_task);self.pending_task=None
                         self.instruction.set(TASKS[self.env.task])
                 self.nav_status.set(self.workshop.status)
+                if self.workshop.fallen or self.workshop.stage=="idle":
+                    self.status.set("Navigation stopped — retry or explicitly reset")
                 if self.pending_task is None:
                     self.focus();super().start()
                 self.native.draw()

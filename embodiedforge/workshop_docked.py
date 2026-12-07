@@ -13,6 +13,7 @@ from .workshop import STATIONS,dock,rotation
 
 class DockedEnv(HandEnv):
     support_label="simulated stationary pelvis support while docked; no unsupported whole-body claim"
+    library_path="runs/workshop-mentor-library"
     def __init__(self,workshop,size=192,render=True):
         self.workshop=workshop;self.model=workshop.model;self.data=workshop.data;self.size=size
         m=self.model
@@ -130,9 +131,10 @@ class DockedEnv(HandEnv):
         gids=set().union(*(v for h in self.hand_geom for v in h.values()))
         for i in self.active:gids.update(self.object_geoms(i))
         for g in gids:m.geom_friction[g]=self._domain_friction[g];m.geom_friction[g,0]*=friction
+        old_mass=m.body_mass.copy()
         for n in set(self.objects.values()):
             bid=m.body(self.names[n]).id;m.body_mass[bid]=self._domain_mass[bid]*payload;m.body_inertia[bid]=self._domain_inertia[bid]*payload
-        if payload!=1. or not np.array_equal(m.body_mass,self._domain_mass):mujoco.mj_setConst(m,d)
+        if not np.array_equal(m.body_mass,old_mass):mujoco.mj_setConst(m,d)
         # Keep actual supported stance and native arm/finger actuators.
         d.ctrl[self.hand_a]=self.finger_targets([0,0])
         mujoco.mj_forward(m,d)

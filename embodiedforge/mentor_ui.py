@@ -129,7 +129,7 @@ class Studio:
             from .mentor import compile_task
             compile_task(self.instruction.get())
             stamp=datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-            self.session=Mentor(self.env,Path("runs/mentor")/stamp,int(self.attempts.get()),int(self.steps.get()),int(self.epochs.get()),int(self.trials.get()),library="runs/mentor-library" if self.reuse.get() else None)
+            self.session=Mentor(self.env,Path("runs/mentor")/stamp,int(self.attempts.get()),int(self.steps.get()),int(self.epochs.get()),int(self.trials.get()),library=getattr(self.env,"library_path","runs/mentor-library") if self.reuse.get() else None)
             with self.native.guard():self.session.start(self.instruction.get(),self.height.get()/100)
             self.running=True;self.refresh()
         except Exception as exc:
