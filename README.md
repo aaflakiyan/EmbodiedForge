@@ -1,131 +1,211 @@
+<div align="center">
+
 # EmbodiedForge
 
-**Continuous physical workshop (experimental):** [Six-station navigation, docking and manipulation](docs/WORKSHOP.md). One floating-base simulation; integrated controller qualification is separate from the PRISM fixed-pelvis learning benchmark.
+**Teach a humanoid once. Let it practise. Measure what it actually learns.**
 
+A research platform for geometry-aware, proprioceptively grounded robot learning, human intervention and physical verification.
 
-**PRISM learning workbench:** [Guide](docs/PRISM.md) — train from approved human recordings, including articulated fingers.
+[Quick start](#quick-start) · [Workshop](#one-robot-six-workstations) · [PRISM](#prism--learning-from-demonstrations) · [Evidence](#measured-evidence) · [Research tools](#research-tools)
 
+</div>
 
-**Articulated hand upgrade:** [Real finger-contact grasping](docs/ARTICULATED_HANDS.md). The Autonomous Teacher and Contact Lab now use G1's three-finger hands, not adhesion pads. Old learned checkpoints are incompatible.
+<!-- MEDIA:BEGIN -->
+> **See the robot in action:** [Simulation media and reproduction instructions](docs/media/README.md). The media pipeline renders real MuJoCo frames, not generated robot illustrations.
+<!-- MEDIA:END -->
 
+## Why EmbodiedForge?
 
-**Start here: [Autonomous teacher](docs/MENTOR.md)** — `python -m embodiedforge.mentor_ui`.
+A robot should not need to learn every movement from scratch. It should use its own geometry when that is sufficient, retrieve useful experience, ask for help when it gets stuck, and test what it learns against physical outcomes.
 
+EmbodiedForge is an experimental platform for investigating that idea. It combines a Unitree G1 humanoid, physical contact simulation, interactive teaching, compact learning policies and matched evaluation in a single desktop research environment.
 
-**Research experiment:** [Online physical adaptation](docs/FORCE_ADAPTATION.md) · `python -m embodiedforge.force_lab`
+- **Walk, dock and work:** six permanent workstations in one continuous simulation.
+- **Teach the difficult part:** intervene with Cartesian, wrist, arm-joint and individual finger controls; approve only verified demonstration phases.
+- **Learn and compare:** train from approved 28-channel arm-and-finger recordings; switch between 11 controller options in PRISM.
+- **Test rather than assume:** evaluate physical contacts, task outcomes, out-of-distribution conditions, inference latency and training costs.
 
+This is a research prototype, not a pretrained general-purpose humanoid or a hardware-ready controller.
 
-**New physical manipulation lab:** [Guide](docs/CONTACT_LAB.md) · `python -m embodiedforge.contact_lab`
+## Quick start
 
-
-**Newest: [Composable experiment studio (v3)](docs/COMPOSABLE_V3.md)** — launch with `python -m embodiedforge.studio`.
-
-**Recommended: [v2 live adaptation research console](docs/ADAPTIVE_V2.md)**
-
-```powershell
-python -m embodiedforge.workstation
-```
-
-The remaining sections document the earlier v1 benchmark/dashboard. Use the v2 console for dynamic retargeting, physical pushing, live training previews and predictive-controller ablations.
-
-Research on geometry-aware, proprioceptively grounded robot intelligence.
-
-## Experiment 01: Unitree G1 spatial generalisation
-
-The initial physical simulation uses the **actual Unitree G1 29-DOF model** from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/unitree_g1), pinned at commit 526cc497b73413ecd990200b926be9357c6e6b26. Its original licence is retrieved with the assets. We keep the pelvis fixed to isolate manipulation from locomotion/balance; the arms have seven joints each, and the other joints hold their standing setpoints. No hardware commands are sent.
-
-Two coloured markers above an adjustable tabletop define a bimanual reaching task. A real simulated RGB-D camera supplies marker positions, combined with live joint positions, velocities and forward kinematics. The policies do not read simulator target positions; ground truth is used for scoring only. This is a controlled fiducial-based reaching benchmark, not object grasping or assembly.
-
-| Method | Definition |
-|---|---|
-| Classical | Damped least-squares Jacobian control |
-| ACT | Compact ACT-style transformer CVAE, trained on expert action chunks; feature input rather than raw image backbone, prior mean at inference, first action of chunk executed |
-| Hybrid | Same trained ACT plus body-model candidate scoring across learned, blended and analytical actions; reports selection frequencies |
-
-All methods receive the same sensor information, action limits, physics timestep, control rate, paired evaluation seeds, contact checks and success tolerance. ACT learns from synthetic classical expert rollouts at 0.80 m; this is not human teleoperation. Hybrid reuses the same weights. No world model, RL, language model, grasping or free-standing balance has been implemented yet.
-
-## Install and run
-
-Python 3.11 recommended. On Linux headless, install OSMesa (Ubuntu: sudo apt-get install libosmesa6 libgl1), then set MUJOCO_GL=osmesa. For desktop use the default GLFW backend instead. Windows PowerShell uses the standard virtual environment activation command.
+Python 3.11 is recommended. The repository is currently private; GitHub access is required to clone it.
 
 ```bash
-git clone -b research/g1-height-benchmark https://github.com/aaflakiyan/EmbodiedForge.git
+git clone https://github.com/aaflakiyan/EmbodiedForge.git
 cd EmbodiedForge
 python -m venv .venv
-# activate the virtual environment for your OS
+```
+
+Activate the environment:
+
+```powershell
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+```
+
+```bash
+# Linux / macOS
+source .venv/bin/activate
+```
+
+Install the pinned dependencies and retrieve the upstream robot meshes and walking checkpoint:
+
+```bash
 python -m pip install -r requirements.txt
 python scripts/fetch_assets.py
+python scripts/fetch_walk_policy.py
+python -m embodiedforge.workshop_ui
+```
+
+Windows: use the default desktop GLFW backend. Ubuntu: install `python3-tk libgl1`; for headless experiments also install `libosmesa6` and set `MUJOCO_GL=osmesa`. On macOS, use `mjpython -m embodiedforge.workshop_ui` for the native viewer. Linux virtual-display tests have been run in CI; platform-specific desktop behaviour is not fully qualified.
+
+For the original single-table Teacher, run `python -m embodiedforge.mentor_ui`.
+
+## One robot, six workstations
+
+| Station | Physical objective |
+| --- | --- |
+| Left-hand pick | Grasp, lift, transport and place the orange cylinder |
+| Right-hand pick | Grasp, lift, transport and place the blue cylinder |
+| Dual pick | Coordinate both hands and move two objects |
+| Tray | Bimanual handling and transport |
+| Button | Depress a spring-loaded mechanism |
+| Drawer | Engage and pull a sliding mechanism |
+
+Select a task in the workshop. The robot physically walks to the appropriate table, turns, docks and opens the original teaching workflow. Switching tasks releases the stationary support before walking to the next table. No robot or object is teleported during navigation.
+
+**Important modelling assumption:** the walking policy controls a free-floating pelvis; after measured docking, an explicit simulated support constraint anchors the pelvis at its measured pose. Manipulation therefore isolates arm and hand learning from unsupported whole-body balance. Ordinary task switching preserves the scene; explicit training episode resets restore the docked starting state.
+
+### Teach a skill
+
+1. Select a workstation and let the Autonomous Teacher practise.
+2. When a difficult phase is identified, press **Take control**.
+3. Use the separate manual-control panel to jog arms, rotate wrists and move individual fingers.
+4. Finish the demonstration, review the physical outcomes, and approve only the useful phases.
+5. Open **PRISM — Learn from my demonstrations**. Reproduce the recording, practise variations, train and compare.
+
+A rejected or incomplete phase is not a successful imitation example. Isolated same-start replay diagnoses one skill; it is not full-task or held-out generalisation evidence.
+
+## PRISM — learning from demonstrations
+
+PRISM (Physical Reasoning and Intervention-driven Skill Mastery) explores how to combine analytical controllers, experience retrieval, targeted human corrections and short-horizon physical prediction.
+
+```mermaid
+flowchart TD
+    A[Select physical task] --> B[Walk and dock]
+    B --> C[Autonomous practice]
+    C --> D{Verified progress?}
+    D -->|No| E[Human correction]
+    E --> F[Review and approve phases]
+    D -->|Yes| F
+    F --> G[Replay and verify variations]
+    G --> H[Train or retrieve skills]
+    H --> I[Matched physical evaluation]
+    I --> J{Verified outcome?}
+    J -->|No| C
+    J -->|Yes| K[Retain evidence]
+```
+
+*The diagram describes the bounded teaching and comparison workflow, not an unbounded autonomous learning guarantee.*
+
+### Interchangeable controllers
+
+All PRISM methods operate on a shared state-based action contract: 14 bounded arm increments and 14 finger motor targets.
+
+| Controller | Approach |
+| --- | --- |
+| Classical pose | Analytical inverse kinematics |
+| Recorded | Replay actual motor commands |
+| Relative | Feedback-corrected trajectory transfer |
+| Nearest neighbour | Retrieve similar demonstrated states |
+| BC | Single-step neural behaviour cloning |
+| PRISM chunks | Intervention-weighted MLP action chunks |
+| Transformer | State-conditioned action sequences |
+| ACT-style | Compact conditional VAE and Transformer |
+| Diffusion | State-conditioned iterative denoising |
+| Fixed hybrid | Blend geometric and learned actions |
+| Adaptive PRISM | Phase-aware candidate selection, physics prediction and bounded probing |
+
+The ACT-style and diffusion implementations are compact research baselines, not official upstream implementations or pretrained foundation models. PRISM is state-based; its contact and object observations use simulator geometry. The Teacher also contains a small learned action-conditioned dynamics predictor, distinct from PRISM's exact MuJoCo look-ahead.
+
+### Robustness and experimental control
+
+Compare matched seeds and held-out table heights, object displacement, contact friction and payload mass. Record physical success, failures, action sources and timing. A phase-only experiment cannot establish successful grasp-and-place. Quick and full method presets are available in the UI.
+
+See the [PRISM guide](docs/PRISM.md) for detailed controls and replay requirements. For headless experiments with compatible **single-table** approved recordings:
+
+```bash
+python -m embodiedforge.prism_bench --session runs/mentor/YOUR-SESSION --out runs/prism-test --variations 20 --epochs 50 --trials 5 --workers 4 --conditions nominal higher shifted low_friction
+```
+
+For docked workshop recordings, use the shared PRISM panel at the corresponding station; isolated snapshots require a compatible docking frame.
+
+## Measured evidence
+
+The following are actual CI results from specific controlled experiments, not claims of general-purpose robot competence.
+
+| Experiment | Observed result | Evidence |
+| --- | --- | --- |
+| Supported workshop route | Six station transfers, no falls; tested return to initial station | [Run 47722388354](https://github.com/aaflakiyan/EmbodiedForge/actions/runs/47722388354) |
+| Stationary support | Less than 0.1 mm root drift over five manipulation control intervals at each of six docks | [Run 47722388354](https://github.com/aaflakiyan/EmbodiedForge/actions/runs/47722388354) |
+| Shared scene learning | Original Teacher, replay and ten comparison controllers executed; manual panel and PRISM viewer integration passed | [Run 47722388354](https://github.com/aaflakiyan/EmbodiedForge/actions/runs/47722388354) |
+| Rendering optimisation | Pose: 491.2 → 10.9 ms; predictive: 596.9 → 125.0 ms per measured interval (12 each) | [Run 47725351583](https://github.com/aaflakiyan/EmbodiedForge/actions/runs/47725351583) |
+| Unsupported full manipulation | Not qualified; autonomous grasp-and-place reliability remains unresolved | [Run 47725351583](https://github.com/aaflakiyan/EmbodiedForge/actions/runs/47725351583) |
+
+Rendering timing was measured on one CI runner, without desktop frame overhead. The test checked matching physical trajectories. It does not predict performance on your hardware.
+
+An earlier four-trial clearance-only comparison found classical, trajectory retrieval, nearest-neighbour, fixed hybrid and adaptive PRISM at 4/4; BC, MLP chunks, Transformer, ACT-style and diffusion at 0/4 under that small training budget. See [the original benchmark](https://github.com/aaflakiyan/EmbodiedForge/actions/runs/47648467610). No claim of statistically established superiority or successful grasping follows from these trials.
+
+## Research tools
+
+| Entry point | Purpose |
+| --- | --- |
+| `python -m embodiedforge.workshop_ui` | Complete supported workshop and teaching interface |
+| `python -m embodiedforge.mentor_ui` | Original single-table Autonomous Teacher |
+| `python -m embodiedforge.prism_ui --session PATH` | Single-table PRISM workbench |
+| `python -m embodiedforge.contact_lab` | Contact-rich manipulation experiments |
+| `python -m embodiedforge.force_lab` | Online physical adaptation |
+| `python -m embodiedforge.studio` | Composable experiment studio |
+| `python -m embodiedforge.dashboard` | Original vision-based reaching and learning laboratory |
+
+The workshop has a separate experimental unsupported mode (`--legacy-floating`). Its failures are retained, rather than hidden in the supported qualification.
+
+### Project structure
+
+```text
+embodiedforge/
+  workshop.py, workshop_docked.py   # scene, navigation, supported adapter
+  workshop_studio.py               # original Teacher UI + navigation
+  hands.py, manipulation.py         # physical task and contact mechanics
+  mentor.py, mentor_models.py       # autonomous teacher and dynamics learning
+  prism.py, prism_methods.py         # demonstration learning and policy selection
+  prism_bench.py, prism_qualify.py    # matched experiment runners
+scripts/                           # pinned upstream assets
+tests/                             # physical and software regression tests
+docs/                              # user guides and evidence
+runs/                              # local recordings, checkpoints and reports
+```
+
+### Reproducibility
+
+```bash
 python -m pytest -q
-python -m embodiedforge.benchmark --demos 40 --epochs 20 --trials 10
+python -m embodiedforge.workshop_speed --out runs/workshop-speed.json
 ```
 
-## Research laboratory GUI (recommended)
+On a headless Linux machine use OSMesa for physics and offscreen rendering, or Xvfb with GLFW for desktop smoke tests. The [Actions page](https://github.com/aaflakiyan/EmbodiedForge/actions) retains independent regression, benchmark and experimental qualification runs. Failures are evidence, not proof of missing functionality.
 
-After installation, launch the complete desktop dashboard:
+## Research boundaries and next steps
 
-```powershell
-python -m embodiedforge.dashboard
-```
+Reliable autonomous articulated grasping, unsupported whole-body loco-manipulation, generalisation from very few demonstrations, and calibrated world-model-guided exploration remain open research problems here. There is no hardware safety certification, no visual SLAM, and no general-purpose language planning. Current workstation positions are known. The focus is reproducible experiments, not claimed state-of-the-art performance.
 
-The dashboard launches the **official native MuJoCo passive viewer**, not a custom bitmap viewport. It uses the same model and data as the dashboard, with native orbit/zoom/pan and built-in visualisation menus. Open MuJoCo restores a closed viewer. On Windows, Arrange attempts to position the application's own native GLFW window on the left, RGB-D monitor below it and dashboard on the right; if the OS window cannot be identified, use Windows Snap (Win+Left / Win+Right). On other platforms, position native MuJoCo with the system window manager. Orbit, Front, Top and Torso buttons select native views. Camera monitor opens an independently resizable RGB-D companion window (shown on normal startup) showing the actual policy sensor frames; the native viewer itself shows one camera at a time. The Sensors tab retains telemetry and both images. Use mjpython on macOS, and the normal desktop GLFW backend.
+## Documentation and acknowledgements
 
-The **Tasks** tab provides bimanual reach, editable multi-stage sequential reach, cluttered reaching, experimental physical block pushing, and a custom workbench. The custom editor places up to three rigid-body props (box, cylinder, obstacle), with validated XY positions, and supports 1–12 ordered bimanual waypoint pairs (relative dx, dy, dz), optional stop-on-prop-contact, and JSON save/load of a reproducible scene. It is a declarative task editor, not a general-purpose grasp/assembly planner. Advanced tasks use the classical controller; their task success is not established and existing reach checkpoints are not treated as manipulation policies. Physical prop scenes reset when changing geometry; reach/sequence can preserve the current robot pose. Switching controllers retains the applied height, seed and target geometry while resetting the pose. Manual episode limits prevent endless unsuccessful runs. The block-push task scores actual displacement and robot contact, not just marker error. The original training worker still uses the original G1 scene, not the interactive prop scene. Evaluate policies with no checkpoint to measure the classical expert first.
+[Workshop](docs/WORKSHOP.md) · [Autonomous Teacher](docs/MENTOR.md) · [PRISM](docs/PRISM.md) · [Articulated hands](docs/ARTICULATED_HANDS.md) · [Force adaptation](docs/FORCE_ADAPTATION.md) · [Contact lab](docs/CONTACT_LAB.md) · [Composable studio](docs/COMPOSABLE_V3.md) · [Original benchmark guide](docs/LEGACY_BENCHMARK.md)
 
-For larger text:
+Built with [MuJoCo](https://github.com/google-deepmind/mujoco), [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/unitree_g1), [Unitree RL Lab](https://github.com/unitreerobotics/unitree_rl_lab/tree/4960b84732b0c2ec593dccbfe963fda1bcd7b1e3), PyTorch and ONNX Runtime. Upstream assets and their licences are fetched separately at pinned revisions.
 
-```powershell
-python -m embodiedforge.dashboard --ui-scale 1.15
-```
+Related research: [ACT](https://tonyzhaozh.github.io/aloha/), [Diffusion Policy](https://diffusion-policy.cs.columbia.edu/), [DexMimicGen](https://dexmimicgen.github.io/), [HIL-SERL](https://hil-serl.github.io/) and [MT3](https://www.robot-learning.uk/learning-1000-tasks). These are research inspirations, not claims of affiliation or equivalent implementations.
 
-No training needed for classical control. Windows Python from python.org includes Tkinter; on Linux install Tk support for your Python distribution. Use a desktop OpenGL backend (unset MUJOCO_GL if you set osmesa earlier).
-
-- **Simulation:** separate live MuJoCo viewport, actual RGB and depth images in Sensors, controller selection, table height and target position sliders, apply geometry, pause/run/single-step, matched-seed reset, camera angle, playback rate, and live q/dq/action and tracking-error plots. Geometry sliders take effect when Apply geometry is clicked; this pauses the simulation so intersections can be inspected. Reset returns to seeded target positions.
-- **Training:** choose MLP behaviour cloning, compact ACT-style CVAE, or compact conditional DDPM diffusion policy. All selected models train on the same classical-expert dataset. Configure demonstrations, epochs, learning rate, batch size, seed, episode horizon, train/test heights and evaluation trials. Successful-only filtering is optional. Incomplete demonstrations are clearly reported. A separate worker process streams progress, training losses and checkpoints back to the GUI.
-- **Results:** evaluate loaded policies without retraining or evaluate after training. Classical and hybrid (when its selected base is available) are included using identical observations, action limits and paired test seeds. Results show actual success, mean maximum hand error and contact counts.
-- **Logs:** worker command, progress, warnings and failure details. Stop job terminates the local worker. Completed checkpoints load automatically. Load model supports earlier ACT checkpoints too.
-
-Each worker job writes a unique directory under runs/lab/ with configuration, expert outcomes, dataset, model weights, loss curves and optional evaluation CSV/JSON. Train and test seeds are disjoint; height lists can overlap to establish in-distribution baselines. Training loss scales differ across objectives. All policies are lightweight research implementations using shared 47-D camera-derived/proprioceptive features, not original full image-based ACT/Diffusion Policy or pretrained VLAs. The hybrid selects between learned, classical and blended actions; it is not separately trained. Simulation speed is best effort; rendering may limit wall-clock rate.
-
-Example CLI equivalent:
-
-```bash
-python -m embodiedforge.lab --out runs/example --methods bc act diffusion --demos 40 --epochs 20 --steps 120 --train-heights .80 --test-heights .70 .80 .90 --trials 5 --evaluate
-```
-
-## Interactive desktop simulation (no training required)
-
-On Windows PowerShell, after installing dependencies and fetching assets:
-
-```powershell
-python -m embodiedforge.interactive
-```
-
-The simulation window opens directly and stays open until you close it, including after success or table contact. Focus the viewer window for keyboard controls:
-
-| Key | Action |
-|---|---|
-| 1 | Classical controller |
-| 2 | ACT (requires checkpoint) |
-| 3 | Hybrid (requires checkpoint) |
-| [ / ] | Lower / raise desk 5 cm, pause to inspect |
-| P | Pause or resume |
-| R | Reset at current height |
-| V | Toggle overhead camera / free overview |
-
-Switching controller resets to the same seed and current height. Height changes preserve the current pose and pause; resume to test adaptation, or reset if the desk intersects the robot. Terminal displays live joint states, tracking validity, errors and hybrid choice. The camera view is not a separate RGB-D dashboard.
-
-To start with a different height or a saved learned policy:
-
-```bash
-python -m embodiedforge.interactive --height .85 --method hybrid --checkpoint runs/g1/act.pt
-```
-
-If you have already run a benchmark, the default checkpoint is loaded automatically. Otherwise the classical controller works without training. On macOS use mjpython for the interactive command. Use the default desktop GLFW backend (unset MUJOCO_GL if previously set to osmesa). The legacy benchmark --view option now also launches the persistent interactive viewer, but only after benchmarking. On headless systems omit --view and do not launch interactive mode.
-
-Output: runs/g1/trials.csv, summary.json, expert_trials.json, expert_data.npz, act.pt and camera_example.npz (RGB, depth, q, dq). Inference timing excludes sensor rendering and controller execution. Training and test seeds are disjoint. The default benchmark is exploratory, not adequately powered for a definitive comparison.
-
-## Validation and limitations
-
-Earlier G1 physics and integration smoke tests passed in GitHub Actions, but the short 12-step smoke rollouts did not achieve success. The initial dashboard and expanded learning methods passed the Linux virtual-display and worker smoke tests. The earlier dual-window UI passed its virtual-display smoke test. The native viewer and task catalogue now have additional integration checks; Windows/macOS appearance and task success still require qualification. GitHub Actions installs pinned MuJoCo, retrieves assets, checks camera geometry and runs a tiny integration benchmark. Smoke-test success rates are not research results. The initial local authoring environment could not resolve PyPI or GitHub download hosts. Do not interpret unrun code, smoke-test results or the earlier planar-arm experiment as evidence of humanoid generalisation.
-
-Next: establish successful expert rollouts, refine contact metrics, run multi-seed learning curves, add realistic objects and hands, then introduce contact-aware adaptive control and predictive reasoning.
+**Research project by Ali Aflakian.** No repository-wide open-source licence has yet been selected; upstream components retain their respective licences.
