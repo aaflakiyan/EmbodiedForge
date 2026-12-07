@@ -68,7 +68,7 @@ def workshop_model():
     for i,(task,(x,y,yaw)) in enumerate(STATIONS.items()):
         table=ET.SubElement(world,"body",name="station_"+task,pos=f"{x} {y} 0",euler=f"0 0 {yaw}")
         # Low-profile warm grey work surfaces, dark powder-coated frames, no headboards.
-        add_geom(table,"top_"+task,"box",".30 .47 .030",f"0 0 {HEIGHT-.030}",".66 .65 .61 1",friction="1 .01 .001")
+        add_geom(table,"top_"+task,"box",".35 .47 .030",f"0 0 {HEIGHT-.030}",".66 .65 .61 1",friction="1 .01 .001")
         for j,(dx,dy) in enumerate(((-.25,-.40),(-.25,.40),(.25,-.40),(.25,.40))):
             add_geom(table,f"leg_{task}_{j}","box",".025 .025 .38",f"{dx} {dy} .38",".12 .15 .18 1")
         add_geom(table,"brace_"+task,"box",".23 .025 .025","0 .40 .13",".12 .15 .18 1")
@@ -86,7 +86,7 @@ def workshop_model():
         elif task=="tray":
             px,py=point(task,-.18,0)
             body=ET.SubElement(world,"body",name="tray_prop",pos=f"{px} {py} {HEIGHT+.019}",euler=f"0 0 {yaw}")
-            ET.SubElement(body,"freejoint");add_geom(body,"tray_surface","box",".055 .125 .018","0 0 0",".62 .60 .54 1",mass=".14")
+            ET.SubElement(body,"freejoint",name="tray_prop_free");add_geom(body,"tray_surface","box",".055 .125 .018","0 0 0",".62 .60 .54 1",mass=".14")
             for j,dy in enumerate((.085,-.085)):add_geom(body,f"tray_handle_{j}","cylinder",".018 .042",f"0 {dy} .060",".75 .65 .34 1",mass=".025",condim="4")
             add_geom(table,"goal_tray","box",".067 .14 .002",f".02 0 {HEIGHT+.002}",".15 .62 .35 .65",contype="0",conaffinity="0")
         elif task=="button":
@@ -243,6 +243,8 @@ class Workshop:
         bounds=self.model.jnt_range[self.joints]
         self.data.ctrl[self.a]=np.clip(DEFAULT+.25*self.last,bounds[:,0],bounds[:,1])
         before=None
+        if self.stage=="undock":
+            self.data.ctrl[self.worker.fa]=self.worker.finger_targets()
         if self.stage=="working":
             before=self.teaching.before();self.worker.command();self.teaching.action(before)
             action=np.r_[(self.data.ctrl[self.worker.a]-self.data.qpos[self.worker.q]).ravel(),self.data.ctrl[self.worker.fa].ravel()]
