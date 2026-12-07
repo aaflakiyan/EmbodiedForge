@@ -12,7 +12,7 @@ class Teaching:
         self.e=env
         self.out=Path(out or Path("runs/workshop")/datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
         self.out.mkdir(parents=True,exist_ok=True)
-        self.approved={};self.pending=None;self.rows=[];self.start=None;self.trace=[];self.method="analytical";self.batch=[];self.evaluating=False;self.scope=None
+        self.approved={};self.pending=None;self.rows=[];self.start=None;self.trace=[];self.method="analytical";self.batch=[];self.evaluating=False;self.scope=None;self.cache={}
     def snapshot(self):
         e=self.e;spec=mujoco.mjtState.mjSTATE_INTEGRATION
         x=np.empty(mujoco.mj_stateSize(e.model,spec));mujoco.mj_getState(e.model,e.data,x,spec)
@@ -44,7 +44,13 @@ class Teaching:
         if w.manual or self.method=="analytical":return
         rs=self.approved.get((w.task,w.phase),[])
         if not rs:return # labelled analytical fallback, never claimed as learned action
-        s=before[0];x=np.concatenate([r["s"] for r in rs]);a=np.concatenate([r["a"] for r in rs])
+        s=before[0];key=(w.task,w.phase)
+        if key not in self.cache:
+            x=np.concatenate([r["s"] for r in rs]);a=np.concatenate([r["a"] for r in rs]);mean=x.mean(0);scale=np.maximum(x.std(0),.05)
+            z=(x-mean)/scale;v=np.c_[z,np.ones(len(z))]
+            coef=np.linalg.solve(v.T@v+.1*np.eye(v.shape[1]),v.T@a)
+            self.cache[key]=(x,a,mean,scale,coef)
+        x,a,mean,scale,coef=self.cache[key]
         if self.method=="recorded":
             a=rs[-1]["a"][min(w.phase_ticks,len(rs[-1]["a"])-1)]
         else:
@@ -53,8 +59,7 @@ class Teaching:
                 a=a[np.argmin(np.mean(((x-s)/scale)**2,axis=1))]
             elif self.method=="bc":
                 # Small ridge-regression policy, fitted from approved 28-D actions.
-                z=(x-x.mean(0))/scale;v=np.c_[z,np.ones(len(z))];query=np.r_[(s-x.mean(0))/scale,1.]
-                coef=np.linalg.solve(v.T@v+.1*np.eye(v.shape[1]),v.T@a);a=query@coef
+                query=np.r_[(s-mean)/scale,1.];a=query@coef
             else:return
         r=e.model.jnt_range[w.j];fr=e.model.jnt_range[w.fj]
         # Use bounded measured-state increments, not joint-state assignment.
@@ -78,7 +83,7 @@ class Teaching:
                 human=sum(r["human"] for r in seg),eligible=bool(seg[-1]["completed"] and not any(r["contact"] for r in seg)),
                 selected=[r["selected"] for r in seg],contacts=sum(r["contact"] for r in seg)))
         row=dict(task=w.task,method=self.method,success=bool(w.done and not w.failure),reason=reason or w.message,phase=w.phase,
-            evaluation=self.evaluating,scope=self.scope or "whole task",skills=[dict(id=i,phase=r["phase"],steps=len(r["s"]),human=r["human"],eligible=r["eligible"],contacts=r["contacts"]) for i,r in enumerate(records)])
+            evaluation=self.evaluating,scope=self.scope or "whole task",action_sources={k:sum(r["selected"]==k for r in self.trace) for k in set(r["selected"] for r in self.trace)},skills=[dict(id=i,phase=r["phase"],steps=len(r["s"]),human=r["human"],eligible=r["eligible"],contacts=r["contacts"]) for i,r in enumerate(records)])
         idx=len(self.rows);row["data"]=f"attempt-{idx:04d}.npz"
         np.savez_compressed(self.out/row["data"],states=np.stack([r["s"] for r in self.trace]),actions=np.stack([r["a"] for r in self.trace]),phases=np.array([r["phase"] for r in self.trace]),sources=np.array([r["selected"] for r in self.trace]))
         self.rows.append(row);self.trace=[]
@@ -92,7 +97,7 @@ class Teaching:
         for i in ids:
             r=records[i]
             if not r["eligible"]:raise ValueError("Incomplete/contact-contaminated phase")
-            self.approved.setdefault((row["task"],r["phase"]),[]).append(r)
+            self.approved.setdefault((row["task"],r["phase"]),[]).append(r);self.cache.pop((row["task"],r["phase"]),None)
         row["approved"]=list(ids)
     def review(self,decision,ids=()):
         if self.pending is None:raise ValueError("No pending demonstration")
@@ -105,6 +110,7 @@ class Teaching:
         if decision=="redo":self.retry("analytical")
     def retry(self,method="analytical",scope=None):
         if self.pending:raise ValueError("Review demonstration first")
+        if method!="analytical" and not any(k[0]==self.e.active_task for k in self.approved):raise ValueError("Approve at least one verified skill for this task first")
         if self.start is None:raise ValueError("Navigate to a station first")
         snap=self.start
         if scope:
