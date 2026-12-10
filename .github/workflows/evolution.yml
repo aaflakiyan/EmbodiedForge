@@ -1,0 +1,38 @@
+name: PRISM autonomous research
+on:
+  push:
+    paths:
+      - 'embodiedforge/prism*.py'
+      - 'tests/test_prism_evolution.py'
+      - '.github/workflows/evolution.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MUJOCO_GL: osmesa
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: sudo apt-get update && sudo apt-get install -y libosmesa6 libgl1
+      - run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+          python scripts/fetch_assets.py
+      - name: Decision contract and actual fast clearance
+        run: python -m pytest -q tests/test_prism_evolution.py
+      - name: Bounded development and untouched holdout on physical clearance
+        run: python -m embodiedforge.prism_evolve --out runs/evolution-clearance --scope clearance --budget 3 --trials 1 --steps 100
+      - name: Whole-task experiment without demonstrations
+        run: python -m embodiedforge.prism_evolve --out runs/evolution-pick --task pick_left --budget 2 --trials 1 --steps 200
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evolution-physical-evidence
+          path: runs/evolution-*/

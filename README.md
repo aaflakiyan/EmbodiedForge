@@ -149,6 +149,10 @@ An earlier clearance-only comparison (four trials per method) favoured classical
 
 Reliable autonomous articulated grasping, generalisation from limited demonstrations and unsupported whole-body manipulation remain open problems. No hardware safety or deployment qualification is claimed.
 
+## Automated policy research
+
+An [ENPIRE-inspired bounded experiment loop](docs/AUTORESEARCH.md) searches policy recipes based on measured phase failures, keeps the evaluation contract fixed, and tests one selected candidate against the original adaptive baseline on separate holdout conditions. It can use approved demonstrations and verified training-only augmentation. A recipe is exported only if it passes a conservative paired gate; no existing policy is silently replaced. This is simulation-based parameter search, not NVIDIA's autonomous coding-agent or real-robot system.
+
 ## Running experiments
 
 | Entry point | Purpose |

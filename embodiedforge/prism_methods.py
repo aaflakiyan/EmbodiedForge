@@ -134,7 +134,7 @@ class Baselines:
             if i:y=y+beta[i].sqrt()*torch.randn(y.shape,generator=generator)
         return y[0].clamp(-1,1).numpy()
 
-def choose(env,o,candidates,lo,hi,reference_target=None,reference_rotation=None,explore=False):
+def choose(env,o,candidates,lo,hi,reference_target=None,reference_rotation=None,explore=False,probe_slack=.0009):
     """Short-horizon exact MuJoCo prediction, not learned world-model inference."""
     from .assist import with_targets
     records=[];actions=[]
@@ -167,7 +167,7 @@ def choose(env,o,candidates,lo,hi,reference_target=None,reference_rotation=None,
     probes=[j for j in allowed if records[j]["name"].startswith("probe ")]
     if explore and probes:
         j=min(probes,key=lambda j:records[j]["score"])
-        if records[j]["score"]<=records[i]["score"]+.0009:i=j
+        if records[j]["score"]<=records[i]["score"]+probe_slack:i=j
     return actions[i],records[i]["name"],records
 
 def progress_error(env,o):

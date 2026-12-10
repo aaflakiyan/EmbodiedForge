@@ -15,6 +15,7 @@ from .prism_methods import METHODS,COMPARE,LEARNED,Baselines,train_baselines,cho
 import time
 from .prism_domains import scenario
 from .prism_context import restore
+from .prism_recipe import Recipe
 
 PROTOCOL="prism-v1"
 CHUNK=8
@@ -151,9 +152,12 @@ def phase_offset(r,env,o):
     return offset
 
 class Trial:
-    def __init__(self,env,task,records,method,seed,height,steps,scope=None,policy=None,source=None,condition="nominal",isolated=False):
+    def __init__(self,env,task,records,method,seed,height,steps,scope=None,policy=None,source=None,condition="nominal",isolated=False,recipe=None):
         if method not in METHODS:raise ValueError("Unknown method")
         self.env=env;self.task=task;self.records=records;self.method=method;self.seed=seed;self.height,self.domain=scenario(task,height,condition);self.condition=condition;self.steps=steps;self.scope=scope
+        if recipe is not None and method!="adaptive":raise ValueError("Recipes apply only to adaptive PRISM")
+        self.recipe=recipe or Recipe()
+        if not isinstance(self.recipe,Recipe):raise TypeError("Expected Recipe")
         self.policy=policy;self.done=False;self.result=None;self.trace=[];self.generated=[];self.segment=[];self.index=0;self.r=None;self.offset=None;self.queue=[];self.reached=False
         self.source=source;self.generator=torch.Generator().manual_seed(int(seed));self.inference=[];self.ref_index=0
         pool=[r for r in records if source is None or r["source"]==source]
@@ -165,7 +169,7 @@ class Trial:
         if method=="recorded" and scope and not isolated:
             match=next((r for r in pool if r["phase"]==scope),None)
             if match is not None:self.prefix_context=match.get("replay_prefix",[])
-        self.profile=pool[0]["profile"] if method=="recorded" else 0
+        self.profile=pool[0]["profile"] if method=="recorded" else self.recipe.profile if method=="adaptive" else 0
         self.isolated=bool(isolated)
         if self.isolated:
             if not scope or condition!="nominal" or source is None:raise ValueError("Isolated replay requires one recorded phase and nominal condition")
@@ -180,6 +184,7 @@ class Trial:
         self.done=True;self.result=dict(method=self.method,seed=self.seed,height=self.height,scope=self.scope or "whole task",success=bool(ok),condition=self.condition,domain=self.domain,
             phase=self.env.phase,steps=self.env.step_count-self.start_step,start_mode="recorded phase reset" if self.isolated else "full scene reset",reason=reason,phase_reached=self.reached,selected_source=self.source,
             verified_segments=[r["phase"] for r in self.generated],trace=self.trace,metrics=self.env.metrics(),
+            recipe=self.recipe.config() if self.method=="adaptive" else None,prediction_calls=sum(len(t.get("scores",[])) for t in self.trace),
             inference_p95_ms=float(np.percentile(self.inference,95))*1000 if self.inference else None,
             selected_actions=dict(__import__("collections").Counter(t.get("selected",t["method"]) for t in self.trace)))
     def step(self):
@@ -232,12 +237,18 @@ class Trial:
             progress=progress_error(e,o)
             if progress<self.best_progress-.001:self.best_progress=progress;self.stalled=0
             else:self.stalled+=1
-            searching=self.stalled>=12 and p!="clearance"
+            searching=self.stalled>=self.recipe.stall_intervals and p!="clearance"
             if searching:candidates+=probes(e,o,base,ref)
-            a,selected,scores=choose(e,o,candidates,lo,hi,target if p in ("engage","close") else None,reference_rotation,searching)
+            # A fast clearance still checks the identical two-interval physics horizon.
+            # Only skip alternative ranking if the primary candidate is predicted safe.
+            first=candidates[:1] if p=="clearance" and self.recipe.fast_clearance else candidates
+            a,selected,scores=choose(e,o,first,lo,hi,target if p in ("engage","close") else None,reference_rotation,searching,self.recipe.probe_slack)
+            if a is None and len(first)<len(candidates):
+                a,selected,extra=choose(e,o,candidates[1:],lo,hi,probe_slack=self.recipe.probe_slack);scores+=extra
             if a is None and not searching and p!="clearance":
                 alternatives=probes(e,o,base,ref)
-                if alternatives:a,selected,scores=choose(e,o,alternatives,lo,hi,target if p in ("engage","close") else None,reference_rotation,True)
+                if alternatives:
+                    a,selected,extra=choose(e,o,alternatives,lo,hi,target if p in ("engage","close") else None,reference_rotation,True,self.recipe.probe_slack);scores+=extra
             if a is None:
                 self.inference.append(time.perf_counter()-clock)
                 self.trace.append(dict(step=e.step_count,phase=p,next_phase=p,method=method,selected=selected,scores=scores,prefix=prefix,contact=False,blocked=True,finger_force_n=o["finger_force"].tolist()))
