@@ -1,6 +1,7 @@
 """Policy-only search settings: never change the environmental phase targets."""
 from dataclasses import dataclass,asdict,replace
 import math
+from .prism_program import Rule
 
 @dataclass(frozen=True)
 class Recipe:
@@ -10,6 +11,7 @@ class Recipe:
     stall_intervals:int=12
     probe_slack:float=.0009
     fast_clearance:bool=False
+    rules:tuple=()
     def __post_init__(self):
         if not .6<=self.arm_scale<=1.:raise ValueError("Invalid arm scale")
         if not 0<=self.approach_lift_m<=.05:raise ValueError("Invalid approach lift")
@@ -17,6 +19,12 @@ class Recipe:
         if type(self.stall_intervals) is not int or not 6<=self.stall_intervals<=24:raise ValueError("Invalid stall interval")
         if not 0<=self.probe_slack<=.0018:raise ValueError("Invalid probe slack")
         if type(self.fast_clearance) is not bool:raise ValueError("Invalid fast clearance")
+        if not isinstance(self.rules,(tuple,list)) or len(self.rules)>6:raise ValueError("At most six policy rules")
+        rules=tuple(Rule(**v) if isinstance(v,dict) else v for v in self.rules)
+        if not all(isinstance(v,Rule) for v in rules) or len(set(rules))!=len(rules):raise ValueError("Invalid or duplicate rules")
+        object.__setattr__(self,"rules",rules)
+        for v in (self.arm_scale,self.approach_lift_m,self.wrist_pitch_deg,self.probe_slack):
+            if type(v) not in (int,float) or not math.isfinite(v):raise ValueError("Invalid numeric recipe")
     def config(self):return asdict(self)
 
 def variants(recipe,phase):

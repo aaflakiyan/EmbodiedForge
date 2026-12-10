@@ -111,7 +111,7 @@ class Workbench:
             if scope is not None and scope not in phases(self.task):raise ValueError("Unknown scope")
             recipe=Recipe(**data["recipe"]);self.stop();self.research_recipe=recipe;self.research_scope=scope
             self.scope.set(scope or "Whole task")
-            self.recipe_label.set("Adaptive: exploratory recipe transfer (not inherited qualification) | "+str(recipe.config()))
+            self.recipe_label.set("Adaptive: exploratory recipe/program transfer (not inherited qualification) | "+str(recipe.config()))
             self.status.set("Recipe loaded. Select Adaptive PRISM and run. Use matching shared-policy.pt if applicable.")
         except Exception as exc:messagebox.showerror("Research recipe",str(exc))
     def load(self):

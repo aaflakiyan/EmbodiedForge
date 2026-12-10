@@ -34,9 +34,11 @@ def revision():
     try:return subprocess.check_output(["git","rev-parse","HEAD"],text=True,stderr=subprocess.DEVNULL).strip()
     except (OSError,subprocess.CalledProcessError):return None
 
-def run(out,task="pick_left",session=None,scope=None,height=.8,trials=2,steps=300,budget=4,variations=0,epochs=20):
+def run(out,task="pick_left",session=None,scope=None,height=.8,trials=2,steps=300,budget=4,variations=0,epochs=20,planner=None,seed_block=0):
     if task not in TASKS or (scope is not None and scope not in phases(task)):raise ValueError("Invalid task or scope")
     if not 1<=trials<=10 or not 1<=steps<=1000 or not 1<=budget<=8 or not 0<=variations<=20 or not 1<=epochs<=100:raise ValueError("Invalid budget")
+    if type(seed_block) is not int or not 0<=seed_block<=89:raise ValueError("Choose seed block 0–89")
+    train_seed=TRAIN_SEED+1000*seed_block;dev_seed=DEV_SEED+1000*seed_block;test_seed=TEST_SEED+1000*seed_block
     for c in DEV+HOLDOUT:scenario(task,height,c)
     rs=[]
     if session:
@@ -45,14 +47,14 @@ def run(out,task="pick_left",session=None,scope=None,height=.8,trials=2,steps=30
         if any(r.get("context") is not None and r["context"][1].get("frame") is not None for r in rs):
             raise ValueError("Use a single-table Teacher session; workshop snapshots have a different model")
     if variations and not rs:raise ValueError("Augmentation requires approved data")
-    reserved=set(range(TRAIN_SEED,TRAIN_SEED+variations))|set(range(DEV_SEED,DEV_SEED+trials))|set(range(TEST_SEED,TEST_SEED+trials))
+    reserved=set(range(train_seed,train_seed+variations))|set(range(dev_seed,dev_seed+trials))|set(range(test_seed,test_seed+trials))
     if any(r["seed"] in reserved for r in rs):raise ValueError("Recording overlaps reserved experiment seeds")
     out=Path(out);out.mkdir(parents=True,exist_ok=False)
     contract=locked();start=time.perf_counter()
     max_rollouts=variations+(1+budget)*len(DEV)*trials+2*len(HOLDOUT)*trials
     write(out/"protocol.json",dict(task=task,scope=scope or "whole task",height=height,steps=steps,trials_per_condition=trials,
-        candidate_budget=budget,max_rollouts=max_rollouts,development=dict(conditions=DEV,seeds=list(range(DEV_SEED,DEV_SEED+trials))),
-        holdout=dict(conditions=HOLDOUT,seeds=list(range(TEST_SEED,TEST_SEED+trials))),source_commit=revision(),source_hashes=contract,
+        candidate_budget=budget,max_rollouts=max_rollouts,planner=getattr(planner,"mode","recipe-search"),seed_block=seed_block,development=dict(conditions=DEV,seeds=list(range(dev_seed,dev_seed+trials))),
+        holdout=dict(conditions=HOLDOUT,seeds=list(range(test_seed,test_seed+trials))),source_commit=revision(),source_hashes=contract,
         training=dict(session=str(session) if session else None,epochs=epochs,approved_segments=len(rs),variation_budget=variations,
                       approved_files={r["source"]:digest(Path(session)/r["source"]) for r in rs} if session else {}),
         selection="development only; paired promotion gate; one holdout candidate; no holdout training",
@@ -71,7 +73,7 @@ def run(out,task="pick_left",session=None,scope=None,height=.8,trials=2,steps=30
         # MimicGen-inspired augmentation: only physically completed segments of
         # successful training rollouts; never harvest development/holdout.
         for i in range(variations):
-            row,segments=execute(Recipe(),"nominal",TRAIN_SEED+i,"augmentation","training",rs,None)
+            row,segments=execute(Recipe(),"nominal",train_seed+i,"augmentation","training",rs,None)
             if row["success"]:
                 for r in segments:
                     if scope is None or r["phase"]==scope:
@@ -82,15 +84,21 @@ def run(out,task="pick_left",session=None,scope=None,height=.8,trials=2,steps=30
             t=time.perf_counter();lo,hi=limits(env)
             checkpoint=train(rs+generated,lo,hi,epochs,seed=0,extra_methods=("nearest",));checkpoint["task"]=task
             torch.save(checkpoint,out/"shared-policy.pt");policy=Policy(checkpoint);fit_time=time.perf_counter()-t
-        base=Recipe();base_rows=evaluate(base,DEV,DEV_SEED,"development","baseline")
-        incumbent=base;inc_rows=base_rows;inc_name="baseline";seen={base};best=None
+        base=Recipe();base_rows=evaluate(base,DEV,dev_seed,"development","baseline")
+        incumbent=base;inc_rows=base_rows;inc_name="baseline";seen={base};best=None;planner_error=None
         for i in range(budget):
             failures=Counter(r["phase"] for r in inc_rows if not r["success"])
             phase=failures.most_common(1)[0][0] if failures else None
-            proposal=next(((h,r) for h,r in variants(incumbent,phase) if r not in seen),None)
+            try:
+                proposal=planner.propose(task,scope,incumbent,inc_rows,history,seen) if planner is not None else next(((h,r) for h,r in variants(incumbent,phase) if r not in seen),None)
+            except Exception as exc:
+                # No endpoint URLs, credentials or raw model messages in logs.
+                planner_error=type(exc).__name__;write(out/"planner-error.json",dict(iteration=i+1,error=planner_error));break
             if proposal is None:break
-            hypothesis,recipe=proposal;seen.add(recipe);name=f"candidate-{i+1:02d}"
-            result=evaluate(recipe,DEV,DEV_SEED,"development",name)
+            hypothesis,recipe=proposal;
+            if not isinstance(recipe,Recipe) or recipe in seen:raise ValueError("Invalid or repeated planner proposal")
+            seen.add(recipe);name=f"candidate-{i+1:02d}"
+            result=evaluate(recipe,DEV,dev_seed,"development",name)
             passed,reason=gate(base_rows,result)
             row=dict(name=name,parent=inc_name,hypothesis=hypothesis,observed_bottleneck=phase,recipe=recipe.config(),summary=summarize(result),development_gate=passed,reason=reason)
             history.append(row);write(out/"hypotheses.json",history)
@@ -103,14 +111,15 @@ def run(out,task="pick_left",session=None,scope=None,height=.8,trials=2,steps=30
         promoted=False;holdout=None
         if best is not None:
             name,recipe,dev=best
-            b=evaluate(base,HOLDOUT,TEST_SEED,"holdout","baseline")
-            c=evaluate(recipe,HOLDOUT,TEST_SEED,"holdout",name)
+            b=evaluate(base,HOLDOUT,test_seed,"holdout","baseline")
+            c=evaluate(recipe,HOLDOUT,test_seed,"holdout",name)
             promoted,reason=gate(b,c)
             holdout=dict(candidate=name,recipe=recipe.config(),baseline=summarize(b),candidate_result=summarize(c),passed=promoted,reason=reason)
             if promoted:write(out/"qualified-recipe.json",dict(recipe=recipe.config(),task=task,scope=scope,source_commit=revision(),protocol_hashes=contract,policy_sha256=digest(out/"shared-policy.pt") if policy is not None else None,
                 note="Qualified only on this small paired simulation protocol; not automatically deployed"))
         report=dict(task=task,scope=scope or "whole task",baseline_development=summarize(base_rows),hypotheses=history,holdout=holdout,promoted=promoted,
             decision=holdout["reason"] if holdout else "No candidate passed development gate; baseline retained",
+            planner=getattr(planner,"mode","recipe-search"),planner_error=planner_error,seed_block=seed_block,
             approved_segments=len(rs),verified_generated_segments=len(generated),training_wall_seconds=fit_time,actual_rollouts=len(rows),max_rollouts=max_rollouts,
             elapsed_wall_seconds=time.perf_counter()-start)
         write(out/"summary.json",report);return report
@@ -120,6 +129,6 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--out",required=True);p.add_argument("--task",choices=list(TASKS),default="pick_left")
     p.add_argument("--session");p.add_argument("--scope");p.add_argument("--height",type=float,default=.8)
     p.add_argument("--trials",type=int,default=2);p.add_argument("--steps",type=int,default=300)
-    p.add_argument("--budget",type=int,default=4);p.add_argument("--variations",type=int,default=0);p.add_argument("--epochs",type=int,default=20)
+    p.add_argument("--seed-block",type=int,default=0);p.add_argument("--budget",type=int,default=4);p.add_argument("--variations",type=int,default=0);p.add_argument("--epochs",type=int,default=20)
     a=p.parse_args();print(json.dumps(run(**vars(a)),indent=2))
 if __name__=="__main__":main()

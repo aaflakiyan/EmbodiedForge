@@ -149,6 +149,14 @@ An earlier clearance-only comparison (four trials per method) favoured classical
 
 Reliable autonomous articulated grasping, generalisation from limited demonstrations and unsupported whole-body manipulation remain open problems. No hardware safety or deployment qualification is claimed.
 
+## Agentic policy research
+
+The optional [PRISM research agent](docs/AGENTIC_PRISM.md) inspects development failures, proposes bounded policy programs, tests them in MuJoCo and exports a recipe only after the paired holdout gate. It supports a local evidence-driven planner and an opt-in model-backed planner; neither can edit the physical verifier or execute arbitrary code. Existing controllers and the original recipe search remain available.
+
+```bash
+python -m embodiedforge.prism_agent_run --out runs/agent-01 --scope clearance --budget 4 --seed-block 1
+```
+
 ## Automated policy research
 
 An [ENPIRE-inspired bounded experiment loop](docs/AUTORESEARCH.md) searches policy recipes based on measured phase failures, keeps the evaluation contract fixed, and tests one selected candidate against the original adaptive baseline on separate holdout conditions. It can use approved demonstrations and verified training-only augmentation. A recipe is exported only if it passes a conservative paired gate; no existing policy is silently replaced. This is simulation-based parameter search, not NVIDIA's autonomous coding-agent or real-robot system.

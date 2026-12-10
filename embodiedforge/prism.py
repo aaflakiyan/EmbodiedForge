@@ -16,6 +16,7 @@ import time
 from .prism_domains import scenario
 from .prism_context import restore
 from .prism_recipe import Recipe
+from .prism_program import candidates as program_candidates
 
 PROTOCOL="prism-v1"
 CHUNK=8
@@ -184,14 +185,14 @@ class Trial:
         self.done=True;self.result=dict(method=self.method,seed=self.seed,height=self.height,scope=self.scope or "whole task",success=bool(ok),condition=self.condition,domain=self.domain,
             phase=self.env.phase,steps=self.env.step_count-self.start_step,start_mode="recorded phase reset" if self.isolated else "full scene reset",reason=reason,phase_reached=self.reached,selected_source=self.source,
             verified_segments=[r["phase"] for r in self.generated],trace=self.trace,metrics=self.env.metrics(),
-            recipe=self.recipe.config() if self.method=="adaptive" else None,prediction_calls=sum(len(t.get("scores",[])) for t in self.trace),
+            recipe=self.recipe.config() if self.method=="adaptive" else None,recovery_actions=sum(":blocked:" in t.get("selected","") for t in self.trace),prediction_calls=sum(len(t.get("scores",[])) for t in self.trace),
             inference_p95_ms=float(np.percentile(self.inference,95))*1000 if self.inference else None,
             selected_actions=dict(__import__("collections").Counter(t.get("selected",t["method"]) for t in self.trace)))
     def step(self):
         if self.done:return
         e=self.env;p=e.phase;o=self.o
         if p!=self.phase:
-            self.phase=p;self.index=0;self.ref_index=0;self.queue=[];self.segment=[];self.best_progress=float("inf");self.stalled=0
+            self.phase=p;self.index=0;self.ref_index=0;self.queue=[];self.segment=[];self.best_progress=float("inf");self.stalled=0;self.recovery_actions=0
             if p==self.scope:self.reached=True
             choices=[r for r in self.pool if r["phase"]==p]
             if self.method=="recorded" and self.scope and not self.reached:
@@ -257,6 +258,7 @@ class Trial:
             else:self.stalled+=1
             searching=self.stalled>=self.recipe.stall_intervals and p!="clearance"
             if searching:candidates+=probes(e,o,base,ref)
+            candidates+=program_candidates(e,o,base,self.recipe.rules,searching)
             # A fast clearance still checks the identical two-interval physics horizon.
             # Only skip alternative ranking if the primary candidate is predicted safe.
             first=candidates[:1] if p=="clearance" and self.recipe.fast_clearance else candidates
@@ -267,6 +269,13 @@ class Trial:
                 alternatives=probes(e,o,base,ref)
                 if alternatives:
                     a,selected,extra=choose(e,o,alternatives,lo,hi,target if p in ("engage","close") else None,reference_rotation,True,self.recipe.probe_slack);scores+=extra
+            # Failure-conditioned recovery uses the CURRENT physical state.
+            # Bounded to four selected recovery actions per phase; no reset.
+            if a is None and self.recovery_actions<4:
+                recovery=program_candidates(e,o,base,self.recipe.rules,searching,blocked=True)
+                if recovery:
+                    a,selected,extra=choose(e,o,recovery,lo,hi,probe_slack=self.recipe.probe_slack);scores+=extra
+                    if a is not None:self.recovery_actions+=1
             if a is None:
                 self.inference.append(time.perf_counter()-clock)
                 self.trace.append(dict(step=e.step_count,phase=p,next_phase=p,method=method,selected=selected,scores=scores,prefix=prefix,contact=False,blocked=True,finger_force_n=o["finger_force"].tolist()))
