@@ -1,0 +1,41 @@
+name: Paired physical research benchmark
+on:
+  push:
+    paths:
+      - 'embodiedforge/prism_validation.py'
+      - 'embodiedforge/prism_geometry.py'
+      - 'tests/test_prism_geometry.py'
+      - '.github/workflows/research-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [pick_left, tray, button, drawer]
+    env:
+      MUJOCO_GL: osmesa
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: sudo apt-get update && sudo apt-get install -y libosmesa6 libgl1
+      - run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+          python scripts/fetch_assets.py
+      - name: Verify geometry candidates and unchanged live state
+        run: python -m pytest -q tests/test_prism_geometry.py tests/test_prism_agent.py tests/test_prism_evolution.py
+      - name: Paired complete-task diagnostic experiment
+        run: python -m embodiedforge.prism_validation --out runs/validation-${{ matrix.task }} --task ${{ matrix.task }} --conditions nominal shifted higher --methods pose adaptive fast geometry geometry_recovery --trials 2 --steps 200
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: physical-validation-${{ matrix.task }}
+          path: runs/validation-*/

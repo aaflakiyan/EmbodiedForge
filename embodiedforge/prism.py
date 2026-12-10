@@ -17,6 +17,7 @@ from .prism_domains import scenario
 from .prism_context import restore
 from .prism_recipe import Recipe
 from .prism_program import candidates as program_candidates
+from .prism_geometry import geometry_candidates,diagnostics
 
 PROTOCOL="prism-v1"
 CHUNK=8
@@ -186,6 +187,8 @@ class Trial:
             phase=self.env.phase,steps=self.env.step_count-self.start_step,start_mode="recorded phase reset" if self.isolated else "full scene reset",reason=reason,phase_reached=self.reached,selected_source=self.source,
             verified_segments=[r["phase"] for r in self.generated],trace=self.trace,metrics=self.env.metrics(),
             recipe=self.recipe.config() if self.method=="adaptive" else None,recovery_actions=sum(":blocked:" in t.get("selected","") for t in self.trace),prediction_calls=sum(len(t.get("scores",[])) for t in self.trace),
+            diagnostics=diagnostics(self.env,self.o),
+            predicted_collision_links=dict(__import__("collections").Counter(link for t in self.trace for s in t.get("scores",[]) for link in s.get("table_links",[]))),
             inference_p95_ms=float(np.percentile(self.inference,95))*1000 if self.inference else None,
             selected_actions=dict(__import__("collections").Counter(t.get("selected",t["method"]) for t in self.trace)))
     def step(self):
@@ -259,6 +262,7 @@ class Trial:
             searching=self.stalled>=self.recipe.stall_intervals and p!="clearance"
             if searching:candidates+=probes(e,o,base,ref)
             candidates+=program_candidates(e,o,base,self.recipe.rules,searching)
+            if self.recipe.geometry_candidates:candidates+=geometry_candidates(e,o,base)
             # A fast clearance still checks the identical two-interval physics horizon.
             # Only skip alternative ranking if the primary candidate is predicted safe.
             first=candidates[:1] if p=="clearance" and self.recipe.fast_clearance else candidates

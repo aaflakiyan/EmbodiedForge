@@ -226,11 +226,19 @@ class HandEnv(ContactEnv):
     def predict_candidate(self,a,o,horizon):
         mujoco.mj_getState(self.model,self.data,self._state,self._spec)
         d=self._copy;mujoco.mj_setState(self.model,d,self._state,self._spec);mujoco.mj_forward(self.model,d)
-        self.command(d,a,o["grip"]);hit=False;score=0.
+        self.command(d,a,o["grip"]);hit=False;score=0.;table_links=set()
         for i in range(horizon):
             if i:d.ctrl[self.aids]=d.qpos[self.qids]
             for _ in range(self.substeps):
-                mujoco.mj_step(self.model,d);hit|=self.table_contact(d)
+                mujoco.mj_step(self.model,d)
+                contact=self.table_contact(d);hit|=contact
+                if contact and not table_links:
+                    for c in d.contact[:d.ncon]:
+                        g1,g2=int(c.geom1),int(c.geom2)
+                        if g1==self.table_geom and g2 in self.robot_geoms:g=g2
+                        elif g2==self.table_geom and g1 in self.robot_geoms:g=g1
+                        else:continue
+                        table_links.add(self.model.body(int(self.model.geom_bodyid[g])).name)
             e=o["targets"]-self.tip_positions(d)
             score+=float(np.sum(e*e))/horizon
             if self.phase!="clearance":
@@ -238,7 +246,7 @@ class HandEnv(ContactEnv):
                     rot=self.tip_rotations(d)[j]
                     want=np.eye(3) if self.task!="button" else np.array([[0,0,1],[0,1,0],[-1,0,0]])
                     score+=.012*float(np.sum((rot[:,[0,2]]-want[:,[0,2]])**2))/horizon
-        return dict(score=score+.001*float(np.sum(a*a)),contact=bool(hit),predicted_error_m=float(np.max(np.linalg.norm(e,axis=1))))
+        return dict(score=score+.001*float(np.sum(a*a)),contact=bool(hit),predicted_error_m=float(np.max(np.linalg.norm(e,axis=1))),table_links=sorted(table_links))
 
     def step_task(self,action,allow_table_contact=False):
         a=np.asarray(action,float)

@@ -149,6 +149,10 @@ An earlier clearance-only comparison (four trials per method) favoured classical
 
 Reliable autonomous articulated grasping, generalisation from limited demonstrations and unsupported whole-body manipulation remain open problems. No hardware safety or deployment qualification is claimed.
 
+## Research validation
+
+The [paired physical validation protocol](docs/RESEARCH_VALIDATION.md) defines the full-task success and human-effort hypotheses, separates development diagnostics from holdout qualification, and adds a no-demonstration benchmark with collision-link diagnostics and optional position-priority IK and gravity-aware alternatives. A real human teaching dataset is required to establish sample efficiency.
+
 ## Agentic policy research
 
 The optional [PRISM research agent](docs/AGENTIC_PRISM.md) inspects development failures, proposes bounded policy programs, tests them in MuJoCo and exports a recipe only after the paired holdout gate. It supports a local evidence-driven planner and an opt-in model-backed planner; neither can edit the physical verifier or execute arbitrary code. Existing controllers and the original recipe search remain available.

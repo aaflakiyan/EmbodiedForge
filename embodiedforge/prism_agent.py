@@ -22,6 +22,7 @@ def evidence(rows):
             steps=r["steps"],prediction_calls=r["prediction_calls"],recovery_actions=r.get("recovery_actions",0),
             verified_segments=r["verified_segments"],blocked_predictions=sum(bool(s.get("contact")) for s in scores),
             peak_stall=max((t.get("stalled_intervals") or 0 for t in trace),default=0),
+            diagnostics=r.get("diagnostics",{}),predicted_collision_links=r.get("predicted_collision_links",{}),
             last_candidates=[dict(name=s.get("name"),contact=bool(s.get("contact")),score=s.get("score")) for s in (trace[-1].get("scores",[]) if trace else [])][:12]))
     return result
 
@@ -66,7 +67,7 @@ class Agent:
             contract="Do not alter targets, verifier, resets, action bounds or trial budget. Propose only one bounded policy recipe.",
             schema={"hypothesis":"one falsifiable sentence","recipe":Recipe().config()},
             rules="rules: up to six distinct objects {phase,trigger,op,axis,amount}; phase: "+",".join(PHASES)+
-            "; trigger always/stalled/blocked; op offset (metres, +/-0.035, no downward z), pitch (degrees +/-15, pre-lift only), partial_open (0.05–0.5, pre-lift only), slow (0.25–0.9), hold (0). axis 0/1/2. arm_scale .6–1, approach_lift_m 0–.05, wrist_pitch_deg +/-15, stall_intervals 6–24, probe_slack 0–.0018, fast_clearance boolean. Rules generate collision-checked alternatives; blocked rules at most four selected actions per phase.")
+            "; trigger always/stalled/blocked; op offset (metres, +/-0.035, no downward z), pitch (degrees +/-15, pre-lift only), partial_open (0.05–0.5, pre-lift only), slow (0.25–0.9), hold (0). axis 0/1/2. arm_scale .6–1, approach_lift_m 0–.05, wrist_pitch_deg +/-15, stall_intervals 6–24, probe_slack 0–.0018, fast_clearance and geometry_candidates booleans. geometry_candidates adds position-priority IK and bounded bias compensation alternatives. Rules generate collision-checked alternatives; blocked rules at most four selected actions per phase.")
         if self.mode=="model":
             # No fallback disguised as a model proposal. Invalid output is
             # recorded by caller and terminates the bounded search.
@@ -74,6 +75,8 @@ class Agent:
             return h,r
         options=[]
         if phase in ("approach","engage","close"):
+            r=replace(recipe,geometry_candidates=True)
+            if r not in seen:return "Test relaxed wrist constraints and bias compensation using exact physics",r
             if any("contact" in x["reason"].lower() for x in rows if not x["success"]):
                 options.append(("Retreat upward and away from a predicted collision without resetting",
                     (Rule(phase,"blocked","offset",2,.03),Rule(phase,"blocked","offset",0,-.025))))
