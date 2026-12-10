@@ -20,3 +20,19 @@ def test_geometry_only_changes_candidate_actions():
         assert np.array_equal(e.data.qpos,before) and e.data.time==time and np.array_equal(o["targets"],targets)
         t.step();assert e.data.time>time or t.done
     finally:e.close()
+
+def test_preshape_geometry_is_only_candidate_side():
+    from embodiedforge.prism_geometry import preshape_candidates,finger_table_distance
+    e=FastEnv()
+    try:
+        trial=Trial(e,"pick_left",[],"adaptive",411000,.8,100,recipe=Recipe())
+        while e.phase=="clearance" and not trial.done:trial.step()
+        assert e.phase=="approach"
+        o=trial.o;before=e.data.qpos.copy();time=e.data.time
+        base=np.r_[e.pose_action(o),e.finger_targets(o["grip"]).ravel()]
+        c=preshape_candidates(e,o,base);assert len(c)==4
+        assert np.isfinite(finger_table_distance(e,e.data))
+        lo,hi=limits(e);_,_,scores=choose(e,o,c,lo,hi,clearance_margin=True)
+        assert all(np.isfinite(x["finger_table_distance_m"]) for x in scores)
+        assert np.array_equal(e.data.qpos,before) and e.data.time==time
+    finally:e.close()

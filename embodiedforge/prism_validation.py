@@ -12,14 +12,16 @@ from .prism_evolution_metrics import summarize,gate
 from .prism_evolve import locked,revision,write
 from .hands import TASKS
 
-METHODS=("pose","adaptive","fast","geometry","geometry_recovery")
+DEFAULT_METHODS=("pose","adaptive","fast","geometry","geometry_recovery")
+METHODS=DEFAULT_METHODS+("preshape",)
 CONDITIONS=("nominal","shifted","higher","lower","low_friction")
 def recipes(task):
     rules=tuple(Rule(p,"blocked","offset",2,.025) for p in ("approach","engage","close","press"))+tuple(Rule(p,"stalled","pitch",2,12.) for p in ("engage","close"))
     return {"adaptive":Recipe(),"fast":Recipe(fast_clearance=True),
-            "geometry":Recipe(geometry_candidates=True),"geometry_recovery":Recipe(geometry_candidates=True,rules=rules)}
+            "geometry":Recipe(geometry_candidates=True),"geometry_recovery":Recipe(geometry_candidates=True,rules=rules),
+            "preshape":Recipe(geometry_candidates=True,preshape_candidates=True)}
 
-def run(out,task="pick_left",steps=200,trials=2,seed=410000,scope=None,conditions=CONDITIONS,methods=METHODS):
+def run(out,task="pick_left",steps=200,trials=2,seed=410000,scope=None,conditions=CONDITIONS,methods=DEFAULT_METHODS):
     if not 1<=trials<=30 or not 1<=steps<=1000 or len(set(conditions))!=len(conditions) or len(set(methods))!=len(methods):raise ValueError("Invalid benchmark")
     if not set(conditions)<=set(CONDITIONS) or not set(methods)<=set(METHODS) or task not in TASKS or seed<400000:raise ValueError("Unknown condition, method, task or seed outside diagnostic partition")
     out=Path(out);out.mkdir(parents=True,exist_ok=False)
@@ -56,6 +58,6 @@ def run(out,task="pick_left",steps=200,trials=2,seed=410000,scope=None,condition
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--out",required=True);p.add_argument("--task",choices=list(TASKS),default="pick_left")
     p.add_argument("--steps",type=int,default=200);p.add_argument("--trials",type=int,default=2);p.add_argument("--seed",type=int,default=410000);p.add_argument("--scope")
-    p.add_argument("--conditions",nargs="+",choices=CONDITIONS,default=CONDITIONS);p.add_argument("--methods",nargs="+",choices=METHODS,default=METHODS)
+    p.add_argument("--conditions",nargs="+",choices=CONDITIONS,default=CONDITIONS);p.add_argument("--methods",nargs="+",choices=METHODS,default=DEFAULT_METHODS)
     run(**vars(p.parse_args()))
 if __name__=="__main__":main()

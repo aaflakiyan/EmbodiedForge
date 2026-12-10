@@ -17,7 +17,7 @@ from .prism_domains import scenario
 from .prism_context import restore
 from .prism_recipe import Recipe
 from .prism_program import candidates as program_candidates
-from .prism_geometry import geometry_candidates,diagnostics
+from .prism_geometry import geometry_candidates,preshape_candidates,diagnostics
 
 PROTOCOL="prism-v1"
 CHUNK=8
@@ -263,16 +263,17 @@ class Trial:
             if searching:candidates+=probes(e,o,base,ref)
             candidates+=program_candidates(e,o,base,self.recipe.rules,searching)
             if self.recipe.geometry_candidates:candidates+=geometry_candidates(e,o,base)
+            if self.recipe.preshape_candidates:candidates+=preshape_candidates(e,o,base)
             # A fast clearance still checks the identical two-interval physics horizon.
             # Only skip alternative ranking if the primary candidate is predicted safe.
             first=candidates[:1] if p=="clearance" and self.recipe.fast_clearance else candidates
-            a,selected,scores=choose(e,o,first,lo,hi,target if p in ("engage","close") else None,reference_rotation,searching,self.recipe.probe_slack)
+            a,selected,scores=choose(e,o,first,lo,hi,target if p in ("engage","close") else None,reference_rotation,searching,self.recipe.probe_slack,clearance_margin=self.recipe.preshape_candidates)
             if a is None and len(first)<len(candidates):
                 a,selected,extra=choose(e,o,candidates[1:],lo,hi,probe_slack=self.recipe.probe_slack);scores+=extra
             if a is None and not searching and p!="clearance":
                 alternatives=probes(e,o,base,ref)
                 if alternatives:
-                    a,selected,extra=choose(e,o,alternatives,lo,hi,target if p in ("engage","close") else None,reference_rotation,True,self.recipe.probe_slack);scores+=extra
+                    a,selected,extra=choose(e,o,alternatives,lo,hi,target if p in ("engage","close") else None,reference_rotation,True,self.recipe.probe_slack,clearance_margin=self.recipe.preshape_candidates);scores+=extra
             # Failure-conditioned recovery uses the CURRENT physical state.
             # Bounded to four selected recovery actions per phase; no reset.
             if a is None and self.recovery_actions<4:

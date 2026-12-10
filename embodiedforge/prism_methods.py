@@ -134,7 +134,7 @@ class Baselines:
             if i:y=y+beta[i].sqrt()*torch.randn(y.shape,generator=generator)
         return y[0].clamp(-1,1).numpy()
 
-def choose(env,o,candidates,lo,hi,reference_target=None,reference_rotation=None,explore=False,probe_slack=.0009):
+def choose(env,o,candidates,lo,hi,reference_target=None,reference_rotation=None,explore=False,probe_slack=.0009,clearance_margin=False):
     """Short-horizon exact MuJoCo prediction, not learned world-model inference."""
     from .assist import with_targets
     records=[];actions=[]
@@ -158,6 +158,10 @@ def choose(env,o,candidates,lo,hi,reference_target=None,reference_rotation=None,
                 p["score"]+=.008*sum(not secure[i] for i in active)
             if env.phase in ("release","retreat"):
                 p["score"]+=.0002*float(forces[active].sum())
+            if clearance_margin and env.phase in ("approach","engage") and env.task!="button":
+                from .prism_geometry import finger_table_distance
+                distance=finger_table_distance(env,env._copy);p["finger_table_distance_m"]=distance
+                p["score"]+=.002*(max(0.,.012-distance)/.012)**2
             p["predicted_secure"]=secure.tolist()
             records.append(dict(name=name,**p));actions.append(a)
     finally:env.manual_fingers=original

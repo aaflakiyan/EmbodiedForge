@@ -13,13 +13,14 @@ class Recipe:
     fast_clearance:bool=False
     rules:tuple=()
     geometry_candidates:bool=False
+    preshape_candidates:bool=False
     def __post_init__(self):
         if not .6<=self.arm_scale<=1.:raise ValueError("Invalid arm scale")
         if not 0<=self.approach_lift_m<=.05:raise ValueError("Invalid approach lift")
         if not -15<=self.wrist_pitch_deg<=15:raise ValueError("Invalid wrist pitch")
         if type(self.stall_intervals) is not int or not 6<=self.stall_intervals<=24:raise ValueError("Invalid stall interval")
         if not 0<=self.probe_slack<=.0018:raise ValueError("Invalid probe slack")
-        if type(self.fast_clearance) is not bool or type(self.geometry_candidates) is not bool:raise ValueError("Invalid candidate switch")
+        if type(self.fast_clearance) is not bool or type(self.geometry_candidates) is not bool or type(self.preshape_candidates) is not bool:raise ValueError("Invalid candidate switch")
         if not isinstance(self.rules,(tuple,list)) or len(self.rules)>6:raise ValueError("At most six policy rules")
         rules=tuple(Rule(**v) if isinstance(v,dict) else v for v in self.rules)
         if not all(isinstance(v,Rule) for v in rules) or len(set(rules))!=len(rules):raise ValueError("Invalid or duplicate rules")

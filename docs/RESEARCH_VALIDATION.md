@@ -22,3 +22,6 @@ Fixed pelvis, privileged simulator state, artificial table/object domain, and sh
 ## Completed evidence
 
 See [11 December 2026 experiment report](RESEARCH_RESULTS_2026-12-11.md) for measured baseline and agentic results, with failure evidence and links to the new diagnostic comparison.
+
+### Targeted finger-geometry follow-up
+The first left-pick diagnostic identified distal middle-finger table interference. An optional preshape recipe tests earlier partial finger closure and wrist roll before contact, plus a soft penalty for low predicted finger-to-table clearance. Exact physical collision veto and success criteria are unchanged. This tests a concrete diagnosis rather than changing the environment. It is experimental until paired success improves.

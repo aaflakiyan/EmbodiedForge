@@ -67,7 +67,7 @@ class Agent:
             contract="Do not alter targets, verifier, resets, action bounds or trial budget. Propose only one bounded policy recipe.",
             schema={"hypothesis":"one falsifiable sentence","recipe":Recipe().config()},
             rules="rules: up to six distinct objects {phase,trigger,op,axis,amount}; phase: "+",".join(PHASES)+
-            "; trigger always/stalled/blocked; op offset (metres, +/-0.035, no downward z), pitch (degrees +/-15, pre-lift only), partial_open (0.05–0.5, pre-lift only), slow (0.25–0.9), hold (0). axis 0/1/2. arm_scale .6–1, approach_lift_m 0–.05, wrist_pitch_deg +/-15, stall_intervals 6–24, probe_slack 0–.0018, fast_clearance and geometry_candidates booleans. geometry_candidates adds position-priority IK and bounded bias compensation alternatives. Rules generate collision-checked alternatives; blocked rules at most four selected actions per phase.")
+            "; trigger always/stalled/blocked; op offset (metres, +/-0.035, no downward z), pitch (degrees +/-15, pre-lift only), partial_open (0.05–0.5, pre-lift only), slow (0.25–0.9), hold (0). axis 0/1/2. arm_scale .6–1, approach_lift_m 0–.05, wrist_pitch_deg +/-15, stall_intervals 6–24, probe_slack 0–.0018, fast_clearance, geometry_candidates and preshape_candidates booleans. preshape_candidates tests pre-lift finger curl and wrist roll with a soft table clearance cost. geometry_candidates adds position-priority IK and bounded bias compensation alternatives. Rules generate collision-checked alternatives; blocked rules at most four selected actions per phase.")
         if self.mode=="model":
             # No fallback disguised as a model proposal. Invalid output is
             # recorded by caller and terminates the bounded search.
@@ -77,6 +77,9 @@ class Agent:
         if phase in ("approach","engage","close"):
             r=replace(recipe,geometry_candidates=True)
             if r not in seen:return "Test relaxed wrist constraints and bias compensation using exact physics",r
+            if any(any("hand_" in link for link in x.get("predicted_collision_links",{})) for x in rows):
+                r=replace(recipe,preshape_candidates=True)
+                if r not in seen:return "Test early finger preshape and wrist roll with predicted fingertip clearance",r
             if any("contact" in x["reason"].lower() for x in rows if not x["success"]):
                 options.append(("Retreat upward and away from a predicted collision without resetting",
                     (Rule(phase,"blocked","offset",2,.03),Rule(phase,"blocked","offset",0,-.025))))

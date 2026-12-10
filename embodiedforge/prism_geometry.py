@@ -34,3 +34,32 @@ def diagnostics(env,o):
                 active_targets_m=o["targets"][active].tolist(),
                 active_secure_grasp=o["secure_grasp"][active].tolist(),
                 table_links=[])
+
+def preshape_candidates(env,o,base):
+    """Pre-lift only: alter finger shape and wrist roll before entering contact."""
+    if env.task=="button" or env.phase not in ("approach","engage"):return []
+    from .assist import with_targets
+    active=list(env.active);out=[]
+    # Earlier partial closure shortens the protruding fingers; no attachment.
+    for closure in (.30,.60):
+        f=base[14:].reshape(2,7).copy()
+        f[active]=env.finger_targets(np.full(2,closure))[active]
+        out.append((f"preshape {closure:.2f}",np.r_[base[:14],f.ravel()]))
+    for sign in (-1,1):
+        theta=np.deg2rad(20*sign)
+        R=np.array([[1,0,0],[0,np.cos(theta),-np.sin(theta)],[0,np.sin(theta),np.cos(theta)]])
+        obs=with_targets(o,o["targets"].copy());rot=env.tip_rotations()
+        for i in active:rot[i]=R@rot[i]
+        obs["orientation"]=rot;obs["orientation_arms"]=env.active
+        f=base[14:].reshape(2,7).copy()
+        f[active]=env.finger_targets(np.full(2,.30))[active]
+        out.append((f"preshape wrist roll {sign}",np.r_[env.pose_action(obs),f.ravel()]))
+    return out
+
+def finger_table_distance(env,data):
+    """Signed end-of-prediction distance, capped at 5 cm; not the collision verifier."""
+    import mujoco
+    geoms=set()
+    for i in env.active:
+        for values in env.hand_geom[i].values():geoms.update(values)
+    return float(min((mujoco.mj_geomDistance(env.model,data,int(g),int(env.table_geom),.05,None) for g in geoms),default=.05))
