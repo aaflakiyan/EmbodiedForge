@@ -169,7 +169,7 @@ class Trial:
         if method=="recorded" and scope and not isolated:
             match=next((r for r in pool if r["phase"]==scope),None)
             if match is not None:self.prefix_context=match.get("replay_prefix",[])
-        self.profile=pool[0]["profile"] if method=="recorded" else self.recipe.profile if method=="adaptive" else 0
+        self.profile=pool[0]["profile"] if method=="recorded" else 0
         self.isolated=bool(isolated)
         if self.isolated:
             if not scope or condition!="nominal" or source is None:raise ValueError("Isolated replay requires one recorded phase and nominal condition")
@@ -205,7 +205,25 @@ class Trial:
         if prefix:method="recorded" if self.method=="recorded" and self.r is not None else "pose"
         selected=method
         lo,hi=limits(e)
-        base=np.concatenate([e.pose_action(o),e.finger_targets(o["grip"]).ravel()]) if method in ("pose","adaptive") else None
+        base=None
+        if method in ("pose","adaptive"):
+            obs=o
+            if method=="adaptive":
+                # Modify only the controller's transient observation. The live
+                # env target/phase verifier remains untouched for every recipe.
+                if self.recipe.approach_lift_m and p in ("approach","engage"):
+                    t=o["targets"].copy()
+                    for i in e.active:
+                        distance=float(np.linalg.norm(t[i]-o["tips"][i]))
+                        t[i,2]+=self.recipe.approach_lift_m*min(1.,max(0.,(distance-.03)/.10))
+                    obs=with_targets(o,t)
+                if self.recipe.wrist_pitch_deg and p in ("engage","close","lift") and e.task!="button":
+                    obs=dict(obs)
+                    theta=np.deg2rad(self.recipe.wrist_pitch_deg)
+                    rot=np.array([[np.cos(theta),0,np.sin(theta)],[0,1,0],[-np.sin(theta),0,np.cos(theta)]])
+                    obs["orientation"]=np.repeat(rot[None],2,axis=0);obs["orientation_arms"]=e.active
+            a=e.pose_action(obs)*(self.recipe.arm_scale if method=="adaptive" else 1.)
+            base=np.r_[a,e.finger_targets(o["grip"]).ravel()]
         ref=None;target=None;reference_rotation=None
         if self.r is not None and method in ("relative","hybrid","adaptive"):
             j=min(self.ref_index,len(self.r["a"])-1)

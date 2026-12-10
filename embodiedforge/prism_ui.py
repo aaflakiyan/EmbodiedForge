@@ -10,6 +10,7 @@ import torch
 from .prism import load_approved,Trial,train,limits,Policy
 from .prism_methods import METHODS,COMPARE
 from .prism_domains import SCENARIOS,scenario
+from .prism_recipe import Recipe
 from .mentor import MentorEnv
 from .skills import phases
 from .native import NativeViewport
@@ -22,7 +23,7 @@ class Workbench:
         self.root=root;self.session=Path(session);self.task,self.records=load_approved(session)
         if not self.records:raise ValueError("No approved completed phases. Accept a human demonstration in Teacher first.")
         self.owned=env is None;self.on_close=on_close;self.env=env if env is not None else MentorEnv();self.out=self.session/"prism"/datetime.now().strftime("%Y%m%d-%H%M%S-%f");self.out.mkdir(parents=True)
-        self.policy=None;self.generated=[];self.results=[];self.trial=None;self.jobs=[];self.running=False;self.closed=False;self.auto=False;self.auto_reproduce=False;self.variation_seed=1000;self.eval_seed=20000
+        self.policy=None;self.research_recipe=None;self.research_scope=None;self.generated=[];self.results=[];self.trial=None;self.jobs=[];self.running=False;self.closed=False;self.auto=False;self.auto_reproduce=False;self.variation_seed=1000;self.eval_seed=20000
         self.pool=ThreadPoolExecutor(max_workers=1);self.future=None;self.progress="";self.obs=self.env.reset_task(self.task,.8,0) if self.owned else self.env.obs
         self.native=native if native is not None else NativeViewport(self.env);self.monitor=GuidanceMonitor(root,self.env,self.camera)
         root.title("EmbodiedForge | PRISM learning");style_ui(root,1.);root.geometry("660x840")
@@ -41,6 +42,11 @@ class Workbench:
         for name,var in (("Scene seed",self.seed),("Table height cm",self.height),("Max control steps",self.steps),("Autonomous variations",self.n),("Training epochs",self.epochs)):
             row=ttk.Frame(p);row.pack(fill="x");ttk.Label(row,text=name).pack(side="left");ttk.Entry(row,textvariable=var,width=9).pack(side="right")
         ttk.Button(p,text="Load trained PRISM checkpoint",command=self.load).pack(fill="x",pady=3)
+        row=ttk.Frame(p);row.pack(fill="x")
+        ttk.Button(row,text="Try researched recipe JSON",command=self.load_recipe).pack(side="left",expand=True,fill="x")
+        ttk.Button(row,text="Original adaptive",command=self.clear_recipe).pack(side="left",expand=True,fill="x")
+        self.recipe_label=tk.StringVar(value="Adaptive: original recipe")
+        ttk.Label(p,textvariable=self.recipe_label,wraplength=570).pack(anchor="w")
         ttk.Button(p,text="1. Reproduce approved recording (uses recorded context)",command=lambda:self.run("recorded"),style="Accent.TButton").pack(fill="x",pady=4)
         ttk.Button(p,text="Replay selected skill from recorded start (isolated)",command=self.isolate).pack(fill="x",pady=3)
         ttk.Button(p,text="Play learned skill from recorded start (isolated)",command=lambda:self.isolate("chunk")).pack(fill="x",pady=3)
@@ -85,8 +91,29 @@ class Workbench:
     def begin(self,method,seed,height,steps,scope,source,augment=False,condition="nominal",isolated=False):
         if self.future:raise ValueError("Training in progress")
         if method in ("chunk","hybrid","bc","nearest","transformer","act","diffusion") and not self.policy:raise ValueError("Train first")
-        with self.native.guard():self.trial=Trial(self.env,self.task,self.records,method,seed,height,steps,scope,self.policy,source,condition,isolated)
+        recipe=None
+        if method=="adaptive" and not augment and self.research_recipe is not None:
+            if scope!=self.research_scope:raise ValueError("Recipe scope differs; select its evaluated scope or reset to original adaptive")
+            recipe=self.research_recipe
+        with self.native.guard():self.trial=Trial(self.env,self.task,self.records,method,seed,height,steps,scope,self.policy,source,condition,isolated,recipe=recipe)
         self.obs=self.trial.o;self.augmenting=augment;self.running=True
+    def clear_recipe(self):
+        if self.future:return
+        self.stop();self.research_recipe=None;self.research_scope=None;self.recipe_label.set("Adaptive: original recipe")
+    def load_recipe(self):
+        if self.future:return
+        path=filedialog.askopenfilename(filetypes=[("Researched recipe","*.json")])
+        if not path:return
+        try:
+            data=json.loads(Path(path).read_text(encoding="utf-8"))
+            if data["task"]!=self.task:raise ValueError("Recipe is for a different task")
+            scope=data["scope"]
+            if scope is not None and scope not in phases(self.task):raise ValueError("Unknown scope")
+            recipe=Recipe(**data["recipe"]);self.stop();self.research_recipe=recipe;self.research_scope=scope
+            self.scope.set(scope or "Whole task")
+            self.recipe_label.set("Adaptive: exploratory recipe transfer (not inherited qualification) | "+str(recipe.config()))
+            self.status.set("Recipe loaded. Select Adaptive PRISM and run. Use matching shared-policy.pt if applicable.")
+        except Exception as exc:messagebox.showerror("Research recipe",str(exc))
     def load(self):
         if self.future:return
         path=filedialog.askopenfilename(filetypes=[("PRISM checkpoint","*.pt")])

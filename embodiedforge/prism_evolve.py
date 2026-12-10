@@ -23,7 +23,7 @@ HOLDOUT=("higher","lower","low_friction")
 TRAIN_SEED=100000
 DEV_SEED=200000
 TEST_SEED=300000
-LOCKED=("hands.py","manipulation.py","g1.py","prism_domains.py","prism.py","prism_methods.py","prism_evolution_metrics.py","prism_recipe.py","prism_evolve.py","mentor.py","mentor_models.py","prism_bench.py")
+LOCKED=tuple(sorted(p.name for p in Path(__file__).parent.glob("*.py")))
 
 def digest(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def locked():
@@ -86,7 +86,7 @@ def run(out,task="pick_left",session=None,scope=None,height=.8,trials=2,steps=30
         incumbent=base;inc_rows=base_rows;inc_name="baseline";seen={base};best=None
         for i in range(budget):
             failures=Counter(r["phase"] for r in inc_rows if not r["success"])
-            phase=failures.most_common(1)[0][0] if failures else "clearance"
+            phase=failures.most_common(1)[0][0] if failures else None
             proposal=next(((h,r) for h,r in variants(incumbent,phase) if r not in seen),None)
             if proposal is None:break
             hypothesis,recipe=proposal;seen.add(recipe);name=f"candidate-{i+1:02d}"
@@ -107,7 +107,7 @@ def run(out,task="pick_left",session=None,scope=None,height=.8,trials=2,steps=30
             c=evaluate(recipe,HOLDOUT,TEST_SEED,"holdout",name)
             promoted,reason=gate(b,c)
             holdout=dict(candidate=name,recipe=recipe.config(),baseline=summarize(b),candidate_result=summarize(c),passed=promoted,reason=reason)
-            if promoted:write(out/"qualified-recipe.json",dict(recipe=recipe.config(),task=task,scope=scope,source_commit=revision(),protocol_hashes=contract,
+            if promoted:write(out/"qualified-recipe.json",dict(recipe=recipe.config(),task=task,scope=scope,source_commit=revision(),protocol_hashes=contract,policy_sha256=digest(out/"shared-policy.pt") if policy is not None else None,
                 note="Qualified only on this small paired simulation protocol; not automatically deployed"))
         report=dict(task=task,scope=scope or "whole task",baseline_development=summarize(base_rows),hypotheses=history,holdout=holdout,promoted=promoted,
             decision=holdout["reason"] if holdout else "No candidate passed development gate; baseline retained",

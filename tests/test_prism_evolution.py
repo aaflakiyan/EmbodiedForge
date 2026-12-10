@@ -16,10 +16,12 @@ def test_promotion_gate():
 def test_failure_directed_recipes():
     r=Recipe()
     assert variants(r,"close")[0][1].stall_intervals==6
-    assert variants(r,"clearance")[0][1].profile==1
+    assert variants(r,"approach")[0][1].approach_lift_m==.035
+    assert variants(r,None)[0][1].fast_clearance
     with pytest.raises(ValueError):Recipe(stall_intervals=0)
     with pytest.raises(ValueError):Recipe(probe_slack=float("nan"))
-    with pytest.raises(ValueError):Recipe(profile=99)
+    with pytest.raises(ValueError):Recipe(arm_scale=99)
+    with pytest.raises(ValueError):Recipe(approach_lift_m=.5)
 def test_physics_fast_clearance():
     from embodiedforge.prism import Trial
     from embodiedforge.prism_bench import FastEnv,collect
@@ -34,4 +36,20 @@ def test_physics_fast_clearance():
             else:base=result
         assert fast["prediction_calls"]<base["prediction_calls"]
         assert not any(t["contact"] for t in fast["trace"])
+    finally:e.close()
+
+def test_recipe_preserves_verifier_targets():
+    import numpy as np
+    from embodiedforge.prism import Trial
+    from embodiedforge.prism_bench import FastEnv
+    e=FastEnv()
+    try:
+        a=Trial(e,"pick_left",[],"adaptive",200000,.8,100,recipe=Recipe())
+        original=a.o["targets"].copy()
+        b=Trial(e,"pick_left",[],"adaptive",200000,.8,100,recipe=Recipe(arm_scale=.7,approach_lift_m=.035,wrist_pitch_deg=12.))
+        assert np.array_equal(b.o["targets"],original) and b.profile==0
+        # Keep fixed phase targets even when the candidate chooses different IK inputs.
+        e.phase="approach";b.o=e.observe();o=b.o["targets"].copy();b.step()
+        assert e.profile["clearance"]==.20 and e.profile["approach"]==.075
+        if e.phase=="approach":assert np.allclose(e.desired()[0],o,atol=.005)
     finally:e.close()
