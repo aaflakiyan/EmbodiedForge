@@ -9,7 +9,9 @@ def row():
         steps=20,prediction_calls=40,verified_segments=["clearance","approach"],trace=[dict(scores=[dict(name="base",contact=True,score=.1)])])
 
 def test_agent_program_and_model_validation():
-    b=Recipe();h,r=Agent().propose("pick_left",None,b,[row()],[],{b})
+    b=Recipe();h,g=Agent().propose("pick_left",None,b,[row()],[],{b})
+    assert g.geometry_candidates
+    h,r=Agent().propose("pick_left",None,b,[row()],[],{b,g})
     assert r.rules and all(x.trigger=="blocked" for x in r.rules)
     assert Recipe(**json.loads(json.dumps(r.config())))==r
     prompt=[]
