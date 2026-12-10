@@ -15,8 +15,10 @@ def test_promotion_gate():
     with pytest.raises(ValueError):gate(b,[row(1,True),row(1,True)])
 def test_failure_directed_recipes():
     r=Recipe()
-    assert variants(r,"close")[0][1].stall_intervals==6
-    assert variants(r,"approach")[0][1].approach_lift_m==.035
+    assert variants(r,"close")[0][1].geometry_candidates
+    assert any(x.stall_intervals==6 for _,x in variants(r,"close"))
+    assert variants(r,"approach")[0][1].geometry_candidates
+    assert any(x.approach_lift_m==.035 for _,x in variants(r,"approach"))
     assert variants(r,None)[0][1].fast_clearance
     with pytest.raises(ValueError):Recipe(stall_intervals=0)
     with pytest.raises(ValueError):Recipe(probe_slack=float("nan"))

@@ -5,6 +5,8 @@ on:
       - 'embodiedforge/prism_validation.py'
       - 'embodiedforge/prism_geometry.py'
       - 'tests/test_prism_geometry.py'
+      - 'tests/test_prism_agent.py'
+      - 'tests/test_prism_evolution.py'
       - '.github/workflows/research-validation.yml'
   workflow_dispatch:
 permissions:
