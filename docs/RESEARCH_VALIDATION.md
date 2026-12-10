@@ -18,3 +18,7 @@ Freeze selected recipe/checkpoint and verifier before running independent seeds/
 
 ## Known modelling limits
 Fixed pelvis, privileged simulator state, artificial table/object domain, and short-horizon exact simulator predictions. Unsupported floating-base manipulation is a separate failing experimental gate. No real-robot claims. Geometry candidates relax orientation constraints only in proposed actions; the verifier, original IK, motor limits and collision guard remain unchanged. They may be selected only when the existing predictor accepts them, and are opt-in.
+
+## Completed evidence
+
+See [11 December 2026 experiment report](RESEARCH_RESULTS_2026-12-11.md) for measured baseline and agentic results, with failure evidence and links to the new diagnostic comparison.
