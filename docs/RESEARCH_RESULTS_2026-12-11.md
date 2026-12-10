@@ -59,3 +59,17 @@ Commit `77a6484` added first predicted robot-table contact body-link diagnostics
 ## Decision
 
 The measured efficiency result justifies the optional fast-clearance recipe under its limited test scope. It does not justify claims that the architecture solves grasping or learns from fewer humans. Before sample-efficiency claims, establish physically verified full-task baselines and obtain real approved human demonstrations. See [validation protocol](RESEARCH_VALIDATION.md).
+
+## Follow-up diagnostic results
+
+Completed matrix jobs at report update: pick_left. All other jobs are pending or running at this checkpoint. Each task uses six paired trials per method (two seeds × three conditions).
+
+| Task | Variant | Full success | Actual table contacts | Mean terminal hand error (mm) | Recovery actions | Prediction calls |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| pick_left | pose | 0/6 | 6 | 76.6 | 0 | 0 |
+| pick_left | adaptive | 0/6 | 0 | 89.1 | 0 | 720 |
+| pick_left | fast | 0/6 | 0 | 89.1 | 0 | 600 |
+| pick_left | geometry | 0/6 | 0 | 60.2 | 0 | 752 |
+| pick_left | geometry_recovery | 0/6 | 0 | 63.1 | 14 | 983 |
+
+Left pick: all 30 attempts stopped at engagement; the original adaptive controller rejected 240 predicted candidates involving `left_hand_middle_1_link` (counts of predictions, not actual collisions). The geometry variant reduced terminal position error by 32.4% but did not complete the task. The recovery variant executed 14 in-context recovery actions without achieving engagement. The new preshape alternative at `2f61398` tests partial finger closure and wrist roll plus a soft signed-distance cost, with unchanged collision veto and success criteria. [Targeted follow-up run 48646420690](https://github.com/aaflakiyan/EmbodiedForge/actions/runs/48646420690) has not yet been qualified. Terminal error is diagnostic only; because methods can stop at different times, it is not a matched-time accuracy measurement.
